@@ -28,7 +28,7 @@
   <!-- Title, value line, and metadata pills -->
   <g id="title-block" transform="translate(236, 78)">
     <text x="0" y="54" fill="#ECEEF2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="60" font-weight="600" letter-spacing="-1.0">Lunar</text>
-    <text x="2" y="96" fill="#9CA3B2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="400">Flashcards, spaced repetition, and focus on macOS.</text>
+    <text x="2" y="96" fill="#9CA3B2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" font-weight="400">Flashcards and maps.</text>
 
     <g transform="translate(2, 126)">
       <rect x="0" y="0" width="96" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1"/>
@@ -50,13 +50,12 @@
     <rect x="12" y="-8" width="316" height="232" rx="18" fill="#17191E" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
     <rect x="0" y="6" width="328" height="226" rx="18" fill="url(#cardSpecimenBg)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.2"/>
 
-    <text x="24" y="42" fill="#9BB8DA" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="18" font-weight="500">Law · Contracts</text>
-    <text x="24" y="82" fill="#ECEEF2" font-family="'New York', Georgia, serif" font-size="22" font-weight="500">Mutual assent + cause</text>
-    <text x="24" y="110" fill="#ECEEF2" font-family="'New York', Georgia, serif" font-size="22" font-weight="500">binds a bilateral agreement.</text>
+    <text x="24" y="44" fill="#9BB8DA" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="18" font-weight="500">Math</text>
+    <text x="24" y="94" fill="#ECEEF2" font-family="'New York', Georgia, serif" font-size="24" font-weight="500">What is 1+1?</text>
 
-    <line x1="24" y1="138" x2="304" y2="138" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+    <line x1="24" y1="128" x2="304" y2="128" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
 
-    <text x="24" y="168" fill="#9CA3B2" font-family="'New York', Georgia, serif" font-size="18" font-style="italic">Step · Acceptance mirrors offer</text>
-    <text x="24" y="204" fill="#9BB8DA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">Good · 6d</text>
+    <text x="24" y="164" fill="#9CA3B2" font-family="'New York', Georgia, serif" font-size="18" font-style="italic">Answer: Too difficult!</text>
+    <text x="24" y="204" fill="#9BB8DA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">Again</text>
   </g>
 </svg>

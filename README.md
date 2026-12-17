@@ -1,10 +1,10 @@
 <p align="center">
   <a href="#features">
-    <img src="docs/assets/lunar-hero.svg" alt="Lunar — Flashcards, spaced repetition, and focus on macOS" width="100%" />
+    <img src="docs/assets/lunar-hero.svg" alt="Lunar — Flashcards and maps." width="100%" />
   </a>
 </p>
 
-Lunar is a local-first macOS study workspace for active recall, spaced repetition, and distraction-free focus across any subject—law, medicine, languages, economics, humanities, or sciences. Built natively in SwiftUI atop an embedded Rust SQLite engine, it opens fast, works offline, and stores your library on your Mac.
+Lunar is a study environment for macOS featuring flashcards and visual maps, focused on helping you organize and structure your ideas. Any subject you want—math, physics, medicine, or law, you name it—Lunar makes it easy!
 
 <p align="center">
   <a href="#features">Features</a> ·
