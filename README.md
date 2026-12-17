@@ -1,6 +1,6 @@
 <p align="center">
   <a href="#features">
-    <img src="docs/assets/lunar-hero.svg" alt="Lunar — Flashcards and maps." width="100%" />
+    <img src="docs/assets/lunar-hero-v2.svg" alt="Lunar — Flashcards and maps." width="100%" />
   </a>
 </p>
 
@@ -120,4 +120,4 @@ cd rust-core && MACOSX_DEPLOYMENT_TARGET=14.0 cargo test && cargo build --releas
 cd ../LunarApp && swift test
 ```
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) runs `cargo test`, `swift test`, builds `Lunar-<version>-macos.zip` + `.sha256` on `macos-15`, and publishes a GitHub Release automatically whenever a `v*` tag is pushed.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) runs `cargo test`, `swift test`, and release packaging on code changes, and publishes GitHub Releases automatically whenever a `v*` tag is pushed.
