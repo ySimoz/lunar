@@ -125,6 +125,7 @@ public struct TransferCardsSheet: View {
                 Button("Cancel") {
                     dismiss()
                 }
+                .buttonStyle(LunarGlassButtonStyle())
                 .keyboardShortcut(.cancelAction)
 
                 Button(isSubmitting ? "Moving" : "Move") {
@@ -138,7 +139,7 @@ public struct TransferCardsSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(MonochromeProminentButtonStyle())
+                .buttonStyle(LunarPrimaryButtonStyle())
                 .disabled(!canSubmit)
             }
             .padding(.horizontal, LunarTokens.space5)

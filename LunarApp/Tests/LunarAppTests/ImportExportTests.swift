@@ -83,6 +83,10 @@ private actor MockIOClient: CoreClientProtocol {
     func transferCards(cardIds: [String], targetDeckId: String, targetTopic: String?, targetIndex: Int?) async throws -> Int {
         cardIds.count
     }
+
+    func listConceptMaps() async throws -> [ConceptMap] { [] }
+    func saveConceptMap(_ map: ConceptMap) async throws -> ConceptMap { map }
+    func deleteConceptMap(id: String) async throws {}
 }
 
 @Suite("Import / Export Models & ViewModel")
@@ -106,7 +110,7 @@ struct ImportExportTests {
             content: "Front,Back\nA,B",
             targetDeckId: nil,
             newDeckTitle: "Algebra",
-            category: .abstractAlgebra,
+            category: "Abstract Algebra",
             targetTopic: "Groups"
         )
         let reqData = try JSONEncoder().encode(req)
@@ -181,8 +185,8 @@ struct ImportExportTests {
     @Test("ImportExportViewModel loads export preview and performs import")
     @MainActor
     func viewModelExportAndImportFlows() async {
-        let existingDeck = Deck(id: "d1", title: "Topology", category: .topology)
-        let importedDeck = Deck(id: "d2", title: "New Calculus", category: .calculus, cardCount: 2, dueCount: 2)
+        let existingDeck = Deck(id: "d1", title: "Topology", category: "Topology")
+        let importedDeck = Deck(id: "d2", title: "New Calculus", category: "Calculus", cardCount: 2, dueCount: 2)
         let mock = MockIOClient(
             stubExport: ExportResult(filename: "topology.md", content: "# Topology", mimeType: "text/markdown"),
             stubImport: ImportResult(
@@ -215,7 +219,7 @@ struct ImportExportTests {
         vm.activeTab = .import
         vm.importTarget = .newDeck
         vm.newDeckTitle = "New Calculus"
-        vm.newDeckCategory = .calculus
+        vm.newDeckCategory = "Calculus"
         vm.importFormat = .csv
         vm.targetTopic = "Derivatives"
         vm.importContent = "Front,Back\nF1,B1\nF2,B2"
@@ -230,14 +234,14 @@ struct ImportExportTests {
         #expect(imports.count == 1)
         #expect(imports[0].format == "csv")
         #expect(imports[0].newDeckTitle == "New Calculus")
-        #expect(imports[0].category == .calculus)
+        #expect(imports[0].category == "Calculus")
         #expect(imports[0].targetTopic == "Derivatives")
     }
 
     @Test("ImportExportViewModel loads binary .apkg file and calls importAPKG")
     @MainActor
     func viewModelAPKGImportFlow() async throws {
-        let importedDeck = Deck(id: "d-apkg", title: "Anki Calculus", category: .generalMath, cardCount: 1, dueCount: 1)
+        let importedDeck = Deck(id: "d-apkg", title: "Anki Calculus", category: "General Math", cardCount: 1, dueCount: 1)
         let mock = MockIOClient(
             stubExport: ExportResult(filename: "x.md", content: "", mimeType: "text/markdown"),
             stubImport: ImportResult(
@@ -283,7 +287,7 @@ struct ImportExportTests {
         #expect(decoded.decks == 4)
         #expect(decoded.cards == 16)
 
-        let restoredDeck = Deck(id: "d-restored", title: "Restored Deck", category: .topology, cardCount: 2, dueCount: 2)
+        let restoredDeck = Deck(id: "d-restored", title: "Restored Deck", category: "Topology", cardCount: 2, dueCount: 2)
         let mock = MockIOClient(
             stubExport: ExportResult(filename: "x.md", content: "", mimeType: "text/markdown"),
             stubImport: ImportResult(deck: restoredDeck, importedCount: 0, cards: [])

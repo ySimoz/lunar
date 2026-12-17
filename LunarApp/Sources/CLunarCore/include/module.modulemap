@@ -1,0 +1,4 @@
+module CLunarCore {
+    header "lunar_core.h"
+    export *
+}

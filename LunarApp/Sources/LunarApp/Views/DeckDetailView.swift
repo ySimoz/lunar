@@ -1,4 +1,10 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private enum CardDropTarget: Equatable, Sendable {
+    case card(chapter: String, index: Int, insertAfter: Bool)
+    case chapter(String)
+}
 
 /// Detailed view for a single deck: study header, filters, collapsible chapter groups,
 /// drag reorder, multi-select floating bar, and optional right-hand card stats inspector (`⌘I`).
@@ -19,6 +25,10 @@ public struct DeckDetailView: View {
     @State private var newChapterTitle = ""
     @State private var chapterPendingRename: ChapterRenameItem?
     @State private var chapterPendingDelete: ChapterGroup?
+    @State private var draggingCardId: String?
+    @State private var dropTarget: CardDropTarget?
+
+    @Environment(\.colorScheme) private var colorScheme
 
     public let onEditDeck: (Deck) -> Void
     public let onStartStudy: (StudyLaunchRequest) -> Void
@@ -74,7 +84,7 @@ public struct DeckDetailView: View {
 
             if showInspector {
                 Rectangle()
-                    .fill(LunarTokens.hairlineBorder())
+                    .fill(LunarTokens.hairline(colorScheme))
                     .frame(width: 1)
 
                 CardStatsInspector(
@@ -91,18 +101,19 @@ public struct DeckDetailView: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .animation(LunarTokens.revealAnimation, value: detailVM.isMultiSelectMode)
-        .animation(LunarTokens.revealAnimation, value: showInspector)
+        .background(LunarPalette(for: colorScheme).canvas)
+        .animation(LunarTokens.unfoldAnimation, value: detailVM.isMultiSelectMode)
+        .animation(LunarTokens.unfoldAnimation, value: showInspector)
     }
 
     private func withLifecycleAndToolbar<Content: View>(_ content: Content) -> some View {
         content
-            .navigationTitle(detailVM.deck.title)
+            .navigationTitle("")
             .searchable(
                 text: $detailVM.searchQuery,
                 isPresented: $isSearchPresented,
                 placement: .lunarToolbar,
-                prompt: "Search cards"
+                prompt: libraryVM.l10n.searchPlaceholder
             )
             .background {
                 Button("") {
@@ -113,48 +124,50 @@ public struct DeckDetailView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    let l10n = libraryVM.l10n
                     Menu {
-                        Button("Edit Deck") {
+                        Button(l10n.editDeckTitle) {
                             onEditDeck(detailVM.deck)
                         }
                         Divider()
-                        Button("Import") {
+                        Button(l10n.importAction) {
                             libraryVM.requestedImportExportTab = .import
                         }
-                        Button("Export") {
+                        Button(l10n.exportAction) {
                             libraryVM.requestedImportExportDeckId = detailVM.deck.id
                             libraryVM.requestedImportExportTab = .export
                         }
                         Divider()
-                        Button("Delete Deck", role: .destructive) {
+                        Button(l10n.deleteDeck, role: .destructive) {
                             isConfirmingDeckDelete = true
                         }
                     } label: {
-                        Label("Deck Actions", systemImage: "ellipsis.circle")
+                        Label(l10n.deckActions, systemImage: "ellipsis.circle")
                     }
                     .menuIndicator(.hidden)
                     .disabled(detailVM.isMultiSelectMode)
-                    .help("Deck Actions")
+                    .help(l10n.deckActions)
 
                     Button {
-                        withAnimation(LunarTokens.revealAnimation) {
+                        withAnimation(LunarTokens.unfoldAnimation) {
                             showInspector.toggle()
                         }
                     } label: {
-                        Label("Inspector", systemImage: "sidebar.right")
+                        Label(l10n.inspectorLabel, systemImage: "sidebar.right")
                     }
                     .keyboardShortcut("i", modifiers: .command)
                     .disabled(detailVM.isMultiSelectMode)
-                    .help("Toggle Card Inspector (⌘I)")
+                    .help(l10n.toggleInspectorHelp)
                 }
             }
             .onChange(of: deck.id) { _, _ in
-                libraryVM.dragCoordinator.resetDeckDetailFrames()
+                draggingCardId = nil
+                dropTarget = nil
                 detailVM.sync(deck: deck, cards: libraryVM.cards(for: deck.id))
             }
             .onDisappear {
-                libraryVM.dragCoordinator.resetDeckDetailFrames()
-                libraryVM.dragCoordinator.endDrag()
+                draggingCardId = nil
+                dropTarget = nil
             }
             .task(id: deck.id) {
                 await detailVM.loadCards()
@@ -181,7 +194,8 @@ public struct DeckDetailView: View {
                 deck: detailVM.deck,
                 initialTopic: newCardInitialTopic,
                 fontFamily: libraryVM.preferences.fontFamily,
-                fontSize: libraryVM.preferences.fontSize
+                fontSize: libraryVM.preferences.fontSize,
+                l10n: libraryVM.l10n
             ) { draft in
                 Task {
                     if await detailVM.saveCard(draft, isNew: true) != nil {
@@ -196,7 +210,8 @@ public struct DeckDetailView: View {
                 deck: detailVM.deck,
                 existingCard: card,
                 fontFamily: libraryVM.preferences.fontFamily,
-                fontSize: libraryVM.preferences.fontSize
+                fontSize: libraryVM.preferences.fontSize,
+                l10n: libraryVM.l10n
             ) { draft in
                 Task {
                     if await detailVM.saveCard(draft, isNew: false) != nil {
@@ -338,28 +353,24 @@ public struct DeckDetailView: View {
     // MARK: - Deck Header
 
     private var deckHeader: some View {
-        VStack(alignment: .leading, spacing: LunarTokens.space3) {
+        let l10n = libraryVM.l10n
+        let p = LunarPalette(for: colorScheme)
+
+        return VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack(alignment: .top, spacing: LunarTokens.space4) {
                 VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                    HStack(spacing: LunarTokens.space2) {
-                        Text(detailVM.deck.category.rawValue)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Text("·")
-                            .foregroundStyle(.secondary)
-                        Text(detailVM.deck.difficulty.displayName)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("\(l10n.subjectDisplay(detailVM.deck.category)) · \(l10n.difficultyName(detailVM.deck.difficulty))")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.textSecondary)
 
                     Text(detailVM.deck.title)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(p.textPrimary)
 
                     if !detailVM.deck.description.isEmpty {
                         Text(detailVM.deck.description)
                             .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(p.textSecondary)
                             .lineLimit(2)
                     }
                 }
@@ -367,14 +378,14 @@ public struct DeckDetailView: View {
                 Spacer(minLength: LunarTokens.space4)
 
                 HStack(spacing: LunarTokens.space2) {
-                    Button("Study All") {
+                    Button(l10n.studyAll) {
                         onStartStudy(StudyLaunchRequest(
                             deck: detailVM.deck,
                             cards: detailVM.cards,
                             mode: .standard
                         ))
                     }
-                    .buttonStyle(MonochromeGlassButtonStyle())
+                    .buttonStyle(LunarGlassButtonStyle())
                     .disabled(detailVM.isMultiSelectMode || detailVM.cards.isEmpty)
 
                     Button {
@@ -385,10 +396,10 @@ public struct DeckDetailView: View {
                             mode: .standard
                         ))
                     } label: {
-                        Text("Review Due (\(detailVM.dueCardsCount))")
+                        Text(l10n.reviewDue(detailVM.dueCardsCount))
                             .monospacedDigit()
                     }
-                    .buttonStyle(MonochromeProminentButtonStyle())
+                    .buttonStyle(LunarPrimaryButtonStyle())
                     .disabled(detailVM.isMultiSelectMode || detailVM.dueCardsCount == 0)
                 }
             }
@@ -397,31 +408,26 @@ public struct DeckDetailView: View {
                 HStack(spacing: LunarTokens.space2) {
                     MasteryBar(progress: Double(detailVM.masteryPercent) / 100.0)
                         .frame(width: 120)
-                    Text("\(detailVM.masteryPercent)% mastered")
-                        .font(.system(size: 12))
+                    Text("\(detailVM.masteryPercent)%")
+                        .font(.system(size: 12, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(p.textMuted)
                 }
 
                 Spacer()
 
-                Text("\(detailVM.cards.count) cards")
+                Text(l10n.cardsCount(detailVM.cards.count))
                     .font(.system(size: 12))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(p.textSecondary)
 
-                Text("\(detailVM.dueCardsCount) due")
-                    .font(.system(size: 12, weight: .medium))
+                Text(l10n.dueCount(detailVM.dueCardsCount))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(
-                        detailVM.dueCardsCount > 0
-                            ? LunarTokens.neutralHighlight
-                            : .secondary
-                    )
+                    .foregroundStyle(detailVM.dueCardsCount > 0 ? p.accent : p.textMuted)
             }
         }
-        .padding(LunarTokens.space5)
-        .lunarGlassCard(cornerRadius: LunarTokens.panelRadius)
+        .padding(.bottom, LunarTokens.space2)
     }
 
     // MARK: - Filter & Action Bar
@@ -449,104 +455,105 @@ public struct DeckDetailView: View {
 
     @ViewBuilder
     private var filterControls: some View {
+        let l10n = libraryVM.l10n
         LunarMenuPicker(
-            selection: $detailVM.filterType,
-            options: [(CardType?.none, "All Types")] + CardType.allCases.map { (CardType?.some($0), $0.displayName) }
+            selection: $detailVM.filterChapter,
+            options: [(String?.none, l10n.allChapters)]
+                + detailVM.deck.chapters.map { (String?.some($0), $0) }
         )
         .disabled(detailVM.isMultiSelectMode)
 
         LunarMenuPicker(
             selection: $detailVM.filterDifficulty,
-            options: [(Difficulty?.none, "All Levels")] + Difficulty.allCases.map { (Difficulty?.some($0), $0.displayName) }
+            options: [(Difficulty?.none, l10n.allLevels)]
+                + Difficulty.allCases.map { (Difficulty?.some($0), l10n.difficultyName($0)) }
         )
         .disabled(detailVM.isMultiSelectMode)
 
-        Toggle("Due only", isOn: $detailVM.dueOnly)
+        Toggle(l10n.dueOnly, isOn: $detailVM.dueOnly)
             .toggleStyle(MonochromeGlassToggleStyle(compact: true, expandRow: false))
             .font(.system(size: 12, weight: .medium))
             .disabled(detailVM.isMultiSelectMode)
 
         if detailVM.hasActiveFilters {
-            Button("Clear") {
+            Button(l10n.clearAction) {
                 detailVM.clearFilters()
             }
-            .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+            .buttonStyle(LunarGhostButtonStyle())
             .disabled(detailVM.isMultiSelectMode)
         }
     }
 
     @ViewBuilder
     private var actionControls: some View {
-        Button("New Card") {
+        let l10n = libraryVM.l10n
+        Button(l10n.newCard) {
             newCardInitialTopic = nil
             isCreatingCard = true
         }
-        .buttonStyle(MonochromeProminentButtonStyle(compact: true))
+        .buttonStyle(LunarPrimaryButtonStyle(compact: true))
         .disabled(detailVM.isMultiSelectMode)
 
-        Button("New Chapter") {
+        Button(l10n.newChapter) {
             newChapterTitle = ""
             showNewChapterPopover = true
         }
-        .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+        .buttonStyle(LunarGlassButtonStyle(compact: true))
         .disabled(detailVM.isMultiSelectMode)
         .popover(isPresented: $showNewChapterPopover, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: LunarTokens.space3) {
-                Text("New Chapter")
+                Text(l10n.newChapter)
                     .font(.system(size: 13, weight: .semibold))
-                TextField("", text: $newChapterTitle, prompt: Text("Chapter name"))
+                TextField("", text: $newChapterTitle, prompt: Text(l10n.chapterField))
                     .accessibilityLabel("Chapter name")
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 240)
                     .onSubmit { submitNewChapter() }
                 HStack {
                     Spacer()
-                    Button("Cancel") {
+                    Button(l10n.cancel) {
                         showNewChapterPopover = false
                     }
-                    Button("Add") {
+                    .buttonStyle(LunarGlassButtonStyle(compact: true))
+                    Button(l10n.save) {
                         submitNewChapter()
                     }
-                    .buttonStyle(MonochromeProminentButtonStyle(compact: true))
+                    .buttonStyle(LunarPrimaryButtonStyle(compact: true))
                     .disabled(newChapterTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .padding(LunarTokens.space4)
         }
 
-        Button(detailVM.isMultiSelectMode ? "Done" : "Select") {
+        Button(detailVM.isMultiSelectMode ? l10n.done : l10n.selectAction) {
             detailVM.toggleMultiSelect()
         }
-        .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+        .buttonStyle(LunarGlassButtonStyle(compact: true))
     }
 
-    // MARK: - Chapter List (Fast ScrollView + LazyVStack, 0ms selection & expand/collapse)
+    // MARK: - Chapter List (Native 120fps Drag & Drop)
 
     @ViewBuilder
     private var chapterList: some View {
         let groups = detailVM.chapterGroups
+        let l10n = libraryVM.l10n
 
         if detailVM.isLoading && detailVM.cards.isEmpty && libraryVM.cardsByDeck[deck.id] == nil {
-            ProgressView("Loading cards")
+            ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if groups.isEmpty {
             ContentUnavailableView {
                 Label(
-                    detailVM.hasActiveFilters ? "No Matching Cards" : "No Cards Yet",
+                    detailVM.hasActiveFilters ? l10n.noCardsYet : l10n.noCardsYet,
                     systemImage: detailVM.hasActiveFilters ? "line.3.horizontal.decrease.circle" : "rectangle.on.rectangle"
-                )
-            } description: {
-                Text(
-                    detailVM.hasActiveFilters
-                        ? "Adjust or clear filters to see cards in this deck."
-                        : "Add a card to start building this deck."
                 )
             } actions: {
                 if detailVM.hasActiveFilters {
-                    Button("Clear Filters") { detailVM.clearFilters() }
+                    Button(l10n.clearAction) { detailVM.clearFilters() }
+                        .buttonStyle(LunarGlassButtonStyle())
                 } else {
-                    Button("New Card") { isCreatingCard = true }
-                        .buttonStyle(MonochromeProminentButtonStyle())
+                    Button(l10n.newCard) { isCreatingCard = true }
+                        .buttonStyle(LunarPrimaryButtonStyle())
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -555,101 +562,116 @@ public struct DeckDetailView: View {
                 LazyVStack(alignment: .leading, spacing: LunarTokens.space4) {
                     ForEach(groups) { group in
                         let isExpanded = detailVM.isChapterExpanded(group.title)
-                        let isChapterDropTarget = libraryVM.dragCoordinator.hoveredChapter == group.title
 
                         VStack(alignment: .leading, spacing: LunarTokens.space2) {
                             chapterHeader(for: group, isExpanded: isExpanded)
 
                             if isExpanded {
                                 if group.cards.isEmpty {
-                                    HStack(spacing: LunarTokens.space3) {
-                                        Text("No cards in this chapter")
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(.secondary)
-                                        Spacer()
-                                        Button("Add Card") {
-                                            newCardInitialTopic = group.title == DeckDetailViewModel.uncategorizedChapterTitle ? "" : group.title
-                                            isCreatingCard = true
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(detailVM.isMultiSelectMode ? Color.secondary.opacity(0.45) : LunarTokens.neutralHighlight)
-                                        .disabled(detailVM.isMultiSelectMode)
-                                    }
-                                    .padding(.vertical, LunarTokens.space2)
-                                    .padding(.horizontal, LunarTokens.space3)
+                                    emptyChapterDropRow(for: group)
                                 } else {
                                     ForEach(Array(group.cards.enumerated()), id: \.element.id) { idx, card in
-                                        if libraryVM.dragCoordinator.hoveredChapter == group.title,
-                                           libraryVM.dragCoordinator.hoveredInsertIndex == idx,
-                                           libraryVM.dragCoordinator.draggingCard?.id != card.id {
-                                            Capsule()
-                                                .fill(LunarTokens.neutralHighlight)
-                                                .frame(height: 2)
-                                                .padding(.horizontal, LunarTokens.space2)
-                                        }
-
                                         cardRow(for: card, index: idx, in: group)
-
-                                        if idx == group.cards.count - 1,
-                                           libraryVM.dragCoordinator.hoveredChapter == group.title,
-                                           libraryVM.dragCoordinator.hoveredInsertIndex == group.cards.count,
-                                           libraryVM.dragCoordinator.draggingCard?.id != card.id {
-                                            Capsule()
-                                                .fill(LunarTokens.neutralHighlight)
-                                                .frame(height: 2)
-                                                .padding(.horizontal, LunarTokens.space2)
-                                        }
                                     }
                                 }
                             }
                         }
                         .padding(LunarTokens.space2)
-                        .background {
-                            if isChapterDropTarget {
-                                RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous)
-                                    .fill(Color.primary.opacity(0.04))
-                            }
-                        }
-                        .overlay {
-                            if isChapterDropTarget {
-                                RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous)
-                                    .strokeBorder(LunarTokens.neutralHighlight.opacity(0.55), lineWidth: 1)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .reportWindowFrame { rect in
-                            libraryVM.dragCoordinator.chapterFrames[group.title] = rect
-                        }
                     }
 
-                    if let dragged = libraryVM.dragCoordinator.draggingCard,
-                       !dragged.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    if draggingCardId != nil,
                        !groups.contains(where: { $0.title == DeckDetailViewModel.uncategorizedChapterTitle }) {
-                        let isGeneralDrop = libraryVM.dragCoordinator.hoveredChapter == DeckDetailViewModel.uncategorizedChapterTitle
+                        let isGeneralDrop = dropTarget == .chapter(DeckDetailViewModel.uncategorizedChapterTitle)
+                        let p = LunarPalette(for: colorScheme)
                         HStack {
-                            Text("Drop here to move outside chapters (\(DeckDetailViewModel.uncategorizedChapterTitle))")
+                            Text(DeckDetailViewModel.uncategorizedChapterTitle)
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(isGeneralDrop ? .primary : .secondary)
+                                .foregroundStyle(isGeneralDrop ? p.accent : p.textSecondary)
                             Spacer()
                         }
                         .padding(.horizontal, LunarTokens.space4)
                         .padding(.vertical, LunarTokens.space3)
-                        .lunarGlassCard(cornerRadius: LunarTokens.controlRadius, isSelected: isGeneralDrop)
-                        .reportWindowFrame { rect in
-                            libraryVM.dragCoordinator.chapterFrames[DeckDetailViewModel.uncategorizedChapterTitle] = rect
+                        .background(
+                            isGeneralDrop ? p.accent.opacity(0.10) : p.surface,
+                            in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+                                .strokeBorder(isGeneralDrop ? p.accent : p.hairline, lineWidth: isGeneralDrop ? 1.5 : 1)
                         }
+                        .onDrop(
+                            of: [.text],
+                            delegate: ChapterDropDelegate(
+                                chapterTitle: DeckDetailViewModel.uncategorizedChapterTitle,
+                                draggingCardId: $draggingCardId,
+                                dropTarget: $dropTarget
+                            ) { providers in
+                                handleDropProviders(providers, toChapter: DeckDetailViewModel.uncategorizedChapterTitle, targetIndex: nil)
+                            }
+                        )
                     }
                 }
                 .padding(.horizontal, LunarTokens.space6)
                 .padding(.top, LunarTokens.space1)
                 .padding(.bottom, detailVM.isMultiSelectMode ? 80 : 24)
             }
+            .onDrop(of: [.text], isTargeted: nil) { _ in
+                draggingCardId = nil
+                dropTarget = nil
+                return false
+            }
         }
     }
 
+    private func emptyChapterDropRow(for group: ChapterGroup) -> some View {
+        let p = LunarPalette(for: colorScheme)
+        let l10n = libraryVM.l10n
+        let isDropTarget = dropTarget == .chapter(group.title)
+
+        return HStack(spacing: LunarTokens.space3) {
+            Text(l10n.noCardsInChapter)
+                .font(.system(size: 12))
+                .foregroundStyle(isDropTarget ? p.accent : p.textSecondary)
+            Spacer()
+            Button(l10n.newCard) {
+                newCardInitialTopic = group.title == DeckDetailViewModel.uncategorizedChapterTitle ? "" : group.title
+                isCreatingCard = true
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(detailVM.isMultiSelectMode ? p.textMuted : p.accent)
+            .disabled(detailVM.isMultiSelectMode)
+        }
+        .padding(.vertical, LunarTokens.space2 + 2)
+        .padding(.horizontal, LunarTokens.space3)
+        .background(
+            isDropTarget ? p.accent.opacity(0.10) : Color.clear,
+            in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+        )
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+                    .strokeBorder(p.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(
+            of: [.text],
+            delegate: ChapterDropDelegate(
+                chapterTitle: group.title,
+                draggingCardId: $draggingCardId,
+                dropTarget: $dropTarget
+            ) { providers in
+                handleDropProviders(providers, toChapter: group.title, targetIndex: nil)
+            }
+        )
+    }
+
     private func chapterHeader(for group: ChapterGroup, isExpanded: Bool) -> some View {
-        HStack(spacing: LunarTokens.space2) {
+        let p = LunarPalette(for: colorScheme)
+        let isHeaderDropTarget = dropTarget == .chapter(group.title)
+
+        return HStack(spacing: LunarTokens.space2) {
             Button {
                 detailVM.setChapter(group.title, expanded: !isExpanded)
             } label: {
@@ -661,7 +683,7 @@ public struct DeckDetailView: View {
 
                     Text(group.title)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(isHeaderDropTarget ? p.accent : .primary)
 
                     Text("\(group.cards.count)")
                         .font(.system(size: 12, weight: .medium))
@@ -674,14 +696,14 @@ public struct DeckDetailView: View {
 
             Spacer()
 
-            Button("Study") {
+            Button(libraryVM.l10n.isItalian ? "Studia" : "Study") {
                 onStartStudy(StudyLaunchRequest(
                     deck: detailVM.deck,
                     cards: group.cards,
                     mode: .standard
                 ))
             }
-            .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+            .buttonStyle(LunarGlassButtonStyle(compact: true))
             .disabled(detailVM.isMultiSelectMode || group.cards.isEmpty)
 
             Menu {
@@ -695,11 +717,6 @@ public struct DeckDetailView: View {
                         Color.primary.opacity(0.05),
                         in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
                     )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -709,7 +726,29 @@ public struct DeckDetailView: View {
             .opacity(detailVM.isMultiSelectMode ? 0.45 : 1.0)
             .help("Chapter Actions")
         }
-        .padding(.vertical, LunarTokens.space1)
+        .padding(.horizontal, LunarTokens.space2)
+        .padding(.vertical, LunarTokens.space1 + 2)
+        .background(
+            isHeaderDropTarget ? p.accent.opacity(0.10) : Color.clear,
+            in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+        )
+        .overlay {
+            if isHeaderDropTarget {
+                RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+                    .strokeBorder(p.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(
+            of: [.text],
+            delegate: ChapterDropDelegate(
+                chapterTitle: group.title,
+                draggingCardId: $draggingCardId,
+                dropTarget: $dropTarget
+            ) { providers in
+                handleDropProviders(providers, toChapter: group.title, targetIndex: nil)
+            }
+        )
         .contextMenu {
             if !detailVM.isMultiSelectMode {
                 chapterMenuItems(for: group)
@@ -720,17 +759,20 @@ public struct DeckDetailView: View {
     @ViewBuilder
     private func cardRow(for card: Flashcard, index: Int, in group: ChapterGroup) -> some View {
         let isSelectedCard = detailVM.selectedCardID == card.id
-        let canDragCard = isSelectedCard && !detailVM.isMultiSelectMode && detailVM.canReorderCards
-        let isDraggingThis = libraryVM.dragCoordinator.draggingCard?.id == card.id
+        let isInsertingBefore = dropTarget == .card(chapter: group.title, index: index, insertAfter: false)
+        let isInsertingAfter = dropTarget == .card(chapter: group.title, index: index, insertAfter: true)
+        let accent = LunarTokens.accent(colorScheme)
 
-        CardRowView(
+        let row = CardRowView(
             card: card,
+            l10n: libraryVM.l10n,
             isSelected: isSelectedCard,
             isMultiSelectMode: detailVM.isMultiSelectMode,
             isChecked: detailVM.selectedCardIDs.contains(card.id),
-            isBeingDragged: isDraggingThis,
-            canDragToMove: canDragCard,
+            isBeingDragged: draggingCardId == card.id,
+            isAnyCardDragging: draggingCardId != nil,
             onSelect: {
+                LunarHaptics.performSelection(enabled: libraryVM.preferences.hapticsEnabled)
                 if detailVM.isMultiSelectMode {
                     detailVM.toggleCardSelection(card.id)
                 } else {
@@ -739,50 +781,52 @@ public struct DeckDetailView: View {
             },
             onEdit: {
                 editingCard = card
-            },
-            onDragChanged: { fallbackLocation in
-                let windowPt = LunarWindowCoordinates.currentPointerLocation() ?? fallbackLocation
-                libraryVM.dragCoordinator.updateDrag(card: card, rawLocation: windowPt)
-            },
-            onDragEnded: {
-                handleCardDrop(card)
             }
         )
-        .reportWindowFrame { rect in
-            libraryVM.dragCoordinator.cardFrames[card.id] = (chapter: group.title, index: index, rect: rect)
+        .overlay(alignment: .top) {
+            if isInsertingBefore {
+                CardDropIndicatorLine(color: accent)
+                    .offset(y: -5)
+                    .allowsHitTesting(false)
+            }
         }
-        .onDisappear {
-            libraryVM.dragCoordinator.cardFrames.removeValue(forKey: card.id)
+        .overlay(alignment: .bottom) {
+            if isInsertingAfter {
+                CardDropIndicatorLine(color: accent)
+                    .offset(y: 5)
+                    .allowsHitTesting(false)
+            }
         }
         .contextMenu {
+            let l10n = libraryVM.l10n
             if detailVM.isMultiSelectMode {
-                Button(detailVM.selectedCardIDs.contains(card.id) ? "Deselect Card" : "Select Card") {
+                Button(detailVM.selectedCardIDs.contains(card.id) ? l10n.deselectCard : l10n.selectCard) {
                     detailVM.toggleCardSelection(card.id)
                 }
                 if !detailVM.selectedCardIDs.isEmpty {
-                    Button("Deselect All") {
+                    Button(l10n.deselectAll) {
                         detailVM.selectedCardIDs.removeAll()
                     }
                 }
                 Divider()
-                Button("Done Selecting") {
+                Button(l10n.doneSelecting) {
                     detailVM.toggleMultiSelect()
                 }
             } else {
-                Button("Inspect Stats") {
+                Button(l10n.inspectStats) {
                     detailVM.selectedCardID = card.id
                     showInspector = true
                 }
-                Button("Edit Card") {
+                Button(l10n.editCard) {
                     editingCard = card
                 }
-                Button("Move to") {
+                Button(l10n.moveTo) {
                     transferSheetCards = [card]
                 }
                 if detailVM.canReorderCards && group.cards.count > 1 {
                     Divider()
                     if index > 0 {
-                        Button("Move Up") {
+                        Button(l10n.moveUp) {
                             Task {
                                 await detailVM.moveCards(
                                     inChapter: group.title,
@@ -794,7 +838,7 @@ public struct DeckDetailView: View {
                         }
                     }
                     if index + 1 < group.cards.count {
-                        Button("Move Down") {
+                        Button(l10n.moveDown) {
                             Task {
                                 await detailVM.moveCards(
                                     inChapter: group.title,
@@ -807,10 +851,43 @@ public struct DeckDetailView: View {
                     }
                 }
                 Divider()
-                Button("Delete Card", role: .destructive) {
+                Button(l10n.delete, role: .destructive) {
                     cardPendingDelete = card
                 }
             }
+        }
+
+        if !detailVM.isMultiSelectMode {
+            row
+                .onDrag {
+                    draggingCardId = card.id
+                    return NSItemProvider(object: "card:\(card.id)" as NSString)
+                } preview: {
+                    CardDragChip(title: MathPlainText.format(card.front))
+                }
+                .onDrop(
+                    of: [.text],
+                    delegate: CardRowDropDelegate(
+                        chapter: group.title,
+                        index: index,
+                        cardId: card.id,
+                        draggingCardId: $draggingCardId,
+                        dropTarget: $dropTarget,
+                        isNoOp: { insertAfter in
+                            guard let draggedId = draggingCardId,
+                                  let sourceIdx = group.cards.firstIndex(where: { $0.id == draggedId }) else {
+                                return false
+                            }
+                            let dest = insertAfter ? index + 1 : index
+                            return dest == sourceIdx || dest == sourceIdx + 1
+                        },
+                        onPerformDrop: { providers, targetChapter, destIndex in
+                            handleDropProviders(providers, toChapter: targetChapter, targetIndex: destIndex)
+                        }
+                    )
+                )
+        } else {
+            row
         }
     }
 
@@ -818,9 +895,10 @@ public struct DeckDetailView: View {
 
     private var multiSelectFloatingBar: some View {
         let hasSelection = !detailVM.selectedCardIDs.isEmpty
+        let l10n = libraryVM.l10n
 
         return HStack(spacing: LunarTokens.space3) {
-            Text("\(detailVM.selectedCardIDs.count) selected")
+            Text(l10n.selectedCount(detailVM.selectedCardIDs.count))
                 .font(.system(size: 13, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
@@ -828,13 +906,13 @@ public struct DeckDetailView: View {
             Divider().frame(height: 18)
 
             if hasSelection {
-                Button("Deselect") {
+                Button(l10n.deselectAction) {
                     detailVM.selectedCardIDs.removeAll()
                 }
-                .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+                .buttonStyle(LunarGlassButtonStyle(compact: true))
             }
 
-            Button("Study") {
+            Button(l10n.studyAction) {
                 let selected = detailVM.cards.filter { detailVM.selectedCardIDs.contains($0.id) }
                 guard !selected.isEmpty else { return }
                 detailVM.toggleMultiSelect()
@@ -844,31 +922,32 @@ public struct DeckDetailView: View {
                     mode: .standard
                 ))
             }
-            .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+            .buttonStyle(LunarGlassButtonStyle(compact: true))
             .disabled(!hasSelection)
 
-            Button("Move") {
+            Button(l10n.moveAction) {
                 let selected = detailVM.cards.filter { detailVM.selectedCardIDs.contains($0.id) }
                 guard !selected.isEmpty else { return }
                 transferSheetCards = selected
             }
-            .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+            .buttonStyle(LunarGlassButtonStyle(compact: true))
             .disabled(!hasSelection)
 
-            Button("Delete", role: .destructive) {
+            Button(l10n.delete, role: .destructive) {
                 isConfirmingBulkDelete = true
             }
+            .buttonStyle(LunarGhostButtonStyle())
             .disabled(!hasSelection)
 
-            Button("Done") {
+            Button(l10n.done) {
                 detailVM.toggleMultiSelect()
             }
             .keyboardShortcut(.cancelAction)
-            .buttonStyle(MonochromeProminentButtonStyle(compact: true))
+            .buttonStyle(LunarPrimaryButtonStyle(compact: true))
         }
         .padding(.horizontal, LunarTokens.space4)
         .padding(.vertical, LunarTokens.space3)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+        .lunarLiquidGlassDock(cornerRadius: LunarTokens.cardRadius)
     }
 
     // MARK: - Chapter Helpers
@@ -876,8 +955,9 @@ public struct DeckDetailView: View {
     @ViewBuilder
     private func chapterMenuItems(for group: ChapterGroup) -> some View {
         let dueCards = group.cards.filter { $0.isDue() }
+        let l10n = libraryVM.l10n
 
-        Button("Study All") {
+        Button(l10n.studyAll) {
             onStartStudy(StudyLaunchRequest(
                 deck: detailVM.deck,
                 cards: group.cards,
@@ -886,7 +966,7 @@ public struct DeckDetailView: View {
         }
         .disabled(group.cards.isEmpty)
 
-        Button("Study Due (\(dueCards.count))") {
+        Button(l10n.reviewDue(dueCards.count)) {
             onStartStudy(StudyLaunchRequest(
                 deck: detailVM.deck,
                 cards: dueCards,
@@ -895,7 +975,7 @@ public struct DeckDetailView: View {
         }
         .disabled(dueCards.isEmpty)
 
-        Button("New Card in Chapter") {
+        Button(l10n.newCardInChapter) {
             newCardInitialTopic = group.title == DeckDetailViewModel.uncategorizedChapterTitle ? "" : group.title
             isCreatingCard = true
         }
@@ -903,68 +983,70 @@ public struct DeckDetailView: View {
         if group.title != DeckDetailViewModel.uncategorizedChapterTitle {
             Divider()
 
-            Button("Rename Chapter") {
+            Button(l10n.renameChapter) {
                 chapterPendingRename = ChapterRenameItem(title: group.title)
             }
 
-            Button("Delete Chapter", role: .destructive) {
+            Button(l10n.deleteChapter, role: .destructive) {
                 chapterPendingDelete = group
             }
         }
     }
 
-    private func handleCardDrop(_ card: Flashcard) {
-        let coordinator = libraryVM.dragCoordinator
-        let targetDeckId = coordinator.hoveredDeckId
-        let targetChapter = coordinator.hoveredChapter
-        let targetInsertIndex = coordinator.hoveredInsertIndex
-        coordinator.endDrag()
+    private func handleDropProviders(
+        _ providers: [NSItemProvider],
+        toChapter targetChapter: String,
+        targetIndex: Int?
+    ) -> Bool {
+        guard let provider = providers.first else { return false }
+        _ = provider.loadObject(ofClass: NSString.self) { item, _ in
+            guard let raw = item as? String, raw.hasPrefix("card:") else { return }
+            let droppedCardId = String(raw.dropFirst("card:".count))
+            DispatchQueue.main.async {
+                performCardMove(cardId: droppedCardId, toChapter: targetChapter, targetIndex: targetIndex)
+            }
+        }
+        return true
+    }
 
-        if let targetDeckId, targetDeckId != card.deckId {
+    private func performCardMove(cardId: String, toChapter targetChapter: String, targetIndex: Int?) {
+        draggingCardId = nil
+        dropTarget = nil
+
+        guard let card = detailVM.cards.first(where: { $0.id == cardId }) else { return }
+        let normalizedTopic = targetChapter == DeckDetailViewModel.uncategorizedChapterTitle ? "" : targetChapter
+        let currentTopic = card.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if normalizedTopic == currentTopic,
+           let targetIndex,
+           let group = detailVM.chapterGroups.first(where: { $0.title == targetChapter }),
+           let sourceIdx = group.cards.firstIndex(where: { $0.id == cardId }) {
+            let clampedDest = min(max(targetIndex, 0), group.cards.count)
+            guard clampedDest != sourceIdx && clampedDest != sourceIdx + 1 else { return }
             Task {
-                await detailVM.transferCards(
-                    cardIds: [card.id],
-                    targetDeckId: targetDeckId,
-                    targetTopic: nil,
-                    targetIndex: nil
+                withAnimation(.easeOut(duration: 0.16)) {
+                    // moveCards updates detailVM.cards synchronously before persisting
+                }
+                await detailVM.moveCards(
+                    inChapter: targetChapter,
+                    fromOffsets: IndexSet(integer: sourceIdx),
+                    toOffset: clampedDest
                 )
-                await libraryVM.loadAll()
+                libraryVM.syncCards(detailVM.cards, for: detailVM.deck.id)
             }
             return
         }
 
-        if let targetChapter {
-            let normalizedTopic = targetChapter == DeckDetailViewModel.uncategorizedChapterTitle ? "" : targetChapter
-            let currentTopic = card.topic.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if normalizedTopic == currentTopic,
-               let targetInsertIndex,
-               let group = detailVM.chapterGroups.first(where: { $0.title == targetChapter }),
-               let sourceIdx = group.cards.firstIndex(where: { $0.id == card.id }) {
-                let clampedDest = min(max(targetInsertIndex, 0), group.cards.count)
-                guard clampedDest != sourceIdx && clampedDest != sourceIdx + 1 else { return }
-                Task {
-                    await detailVM.moveCards(
-                        inChapter: targetChapter,
-                        fromOffsets: IndexSet(integer: sourceIdx),
-                        toOffset: clampedDest
-                    )
-                    libraryVM.syncCards(detailVM.cards, for: detailVM.deck.id)
-                }
-                return
-            }
-
-            if normalizedTopic != currentTopic {
-                Task {
-                    await detailVM.transferCards(
-                        cardIds: [card.id],
-                        targetDeckId: detailVM.deck.id,
-                        targetTopic: normalizedTopic,
-                        targetIndex: targetInsertIndex
-                    )
-                    libraryVM.syncCards(detailVM.cards, for: detailVM.deck.id)
-                    await libraryVM.refreshDecks()
-                }
+        if normalizedTopic != currentTopic {
+            Task {
+                await detailVM.transferCards(
+                    cardIds: [cardId],
+                    targetDeckId: detailVM.deck.id,
+                    targetTopic: normalizedTopic,
+                    targetIndex: targetIndex
+                )
+                libraryVM.syncCards(detailVM.cards, for: detailVM.deck.id)
+                await libraryVM.refreshDecks()
             }
         }
     }
@@ -1040,13 +1122,14 @@ private struct RenameChapterSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(LunarGlassButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Button("Rename") {
                     onRename(trimmedDraft)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(MonochromeProminentButtonStyle())
+                .buttonStyle(LunarPrimaryButtonStyle())
                 .disabled(!canSave)
             }
         }
@@ -1055,93 +1138,201 @@ private struct RenameChapterSheet: View {
     }
 }
 
+private struct CardRowDropDelegate: DropDelegate {
+    let chapter: String
+    let index: Int
+    let cardId: String
+    @Binding var draggingCardId: String?
+    @Binding var dropTarget: CardDropTarget?
+    let isNoOp: (Bool) -> Bool
+    let onPerformDrop: ([NSItemProvider], String, Int) -> Bool
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let insertAfter = info.location.y >= 26
+        if draggingCardId == cardId || isNoOp(insertAfter) {
+            if dropTarget != nil { dropTarget = nil }
+            return DropProposal(operation: .move)
+        }
+        let candidate = CardDropTarget.card(
+            chapter: chapter,
+            index: index,
+            insertAfter: insertAfter
+        )
+        if dropTarget != candidate {
+            dropTarget = candidate
+        }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if case .card(let targetChapter, let targetIndex, _) = dropTarget,
+           targetChapter == chapter, targetIndex == index {
+            dropTarget = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let insertAfter = info.location.y >= 26
+        let destIndex = insertAfter ? index + 1 : index
+        dropTarget = nil
+        draggingCardId = nil
+        return onPerformDrop(info.itemProviders(for: [.text]), chapter, destIndex)
+    }
+}
+
+private struct ChapterDropDelegate: DropDelegate {
+    let chapterTitle: String
+    @Binding var draggingCardId: String?
+    @Binding var dropTarget: CardDropTarget?
+    let onPerformDrop: ([NSItemProvider]) -> Bool
+
+    func dropEntered(info: DropInfo) {
+        if dropTarget != .chapter(chapterTitle) {
+            dropTarget = .chapter(chapterTitle)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTarget == .chapter(chapterTitle) {
+            dropTarget = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dropTarget = nil
+        draggingCardId = nil
+        return onPerformDrop(info.itemProviders(for: [.text]))
+    }
+}
+
+private struct CardDropIndicatorLine: View {
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .fill(color)
+                .frame(width: 6, height: 6)
+            Capsule()
+                .fill(color)
+                .frame(height: 2)
+        }
+    }
+}
+
+private struct CardDragChip: View {
+    let title: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let p = LunarPalette(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(p.accent)
+
+            Text(title.isEmpty ? "Card" : title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(p.textPrimary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(maxWidth: 240, alignment: .leading)
+        .background(p.raised, in: shape)
+        .overlay {
+            shape.strokeBorder(p.accent.opacity(0.45), lineWidth: 1)
+        }
+    }
+}
+
 private struct CardRowView: View {
     let card: Flashcard
+    let l10n: L10n
     let isSelected: Bool
     let isMultiSelectMode: Bool
     let isChecked: Bool
     let isBeingDragged: Bool
-    let canDragToMove: Bool
+    let isAnyCardDragging: Bool
     let onSelect: () -> Void
     let onEdit: () -> Void
-    let onDragChanged: (CGPoint) -> Void
-    let onDragEnded: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let p = LunarPalette(for: colorScheme)
+        let rowSelected = isSelected || (isMultiSelectMode && isChecked)
+        let activeHover = isHovered && !isAnyCardDragging
+        let rowShape = RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+
         HStack(spacing: LunarTokens.space2) {
-            let mainButton = Button(action: onSelect) {
-                HStack(spacing: LunarTokens.space3) {
-                    if isMultiSelectMode {
-                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 15))
-                            .foregroundStyle(isChecked ? LunarTokens.neutralHighlight : .secondary)
-                    }
+            HStack(spacing: LunarTokens.space3) {
+                if isMultiSelectMode {
+                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(isChecked ? p.accent : .secondary)
+                } else {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(p.textMuted)
+                        .opacity(activeHover || rowSelected ? 0.75 : 0.0)
+                        .frame(width: 12)
+                }
 
-                    CardTypeDot(card.cardType)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(MathPlainText.format(card.front))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(MathPlainText.format(card.front))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-
-                        HStack(spacing: LunarTokens.space2) {
-                            Text(card.cardType?.displayName ?? "Card")
+                    HStack(spacing: LunarTokens.space2) {
+                        if !card.cardType.isEmpty {
+                            Text(card.cardType)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                             Text("·")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
-                            Text(card.difficulty.displayName)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-
-                            if !card.layers.isEmpty {
-                                Text("·")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                Text(card.layers.count == 1 ? "1 step" : "\(card.layers.count) steps")
-                                    .font(.system(size: 11))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
                         }
-                    }
-
-                    Spacer(minLength: LunarTokens.space3)
-
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text(card.isDue() ? "Due" : card.formattedInterval)
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(card.isDue() ? LunarTokens.neutralHighlight : .secondary)
-
-                        Text(card.masteryStage.label)
+                        Text(l10n.difficultyName(card.difficulty))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+
+                        if !card.layers.isEmpty {
+                            Text("·")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Text("\(card.layers.count)")
+                                .font(.system(size: 11))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
 
-            if canDragToMove {
-                mainButton
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                            .onChanged { value in
-                                onDragChanged(value.location)
-                            }
-                            .onEnded { _ in
-                                onDragEnded()
-                            }
-                    )
-            } else {
-                mainButton
+                Spacer(minLength: LunarTokens.space3)
+
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(card.isDue() ? l10n.statusDue : card.formattedInterval)
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(card.isDue() ? p.accent : .secondary)
+
+                    Text(card.masteryStage.label(in: l10n))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onSelect)
 
             Button(action: onEdit) {
                 Image(systemName: "pencil")
@@ -1149,30 +1340,32 @@ private struct CardRowView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 26, height: 26)
                     .background(
-                        Color.primary.opacity(isHovered && !isMultiSelectMode ? 0.08 : 0.04),
+                        Color.primary.opacity(activeHover && !isMultiSelectMode ? 0.08 : 0.04),
                         in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                     )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
             }
             .buttonStyle(.plain)
             .disabled(isMultiSelectMode)
-            .opacity(isMultiSelectMode ? 0.22 : (isHovered || isSelected ? 1.0 : 0.55))
-            .help(isMultiSelectMode ? "Finish selection to edit" : "Edit Card")
+            .opacity(isMultiSelectMode ? 0.22 : (activeHover || isSelected ? 1.0 : 0.55))
+            .help(l10n.edit)
         }
         .padding(.horizontal, LunarTokens.space3)
         .padding(.vertical, LunarTokens.space2 + 2)
-        .lunarGlassCard(
-            cornerRadius: LunarTokens.controlRadius,
-            isSelected: isSelected || (isMultiSelectMode && isChecked),
-            isHovered: isHovered
+        .background(
+            activeHover || rowSelected ? p.raised : p.surface,
+            in: rowShape
         )
+        .overlay {
+            rowShape.strokeBorder(
+                rowSelected ? p.accent : p.hairline,
+                lineWidth: rowSelected ? 1.5 : 1
+            )
+            .allowsHitTesting(false)
+        }
         .onHover { hovering in
+            guard !isAnyCardDragging else { return }
             isHovered = hovering
         }
-        .opacity(isBeingDragged ? 0.35 : 1.0)
+        .opacity(isBeingDragged ? 0.32 : 1.0)
     }
 }

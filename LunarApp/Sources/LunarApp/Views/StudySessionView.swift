@@ -1,12 +1,10 @@
 import SwiftUI
 
-/// Concrete study session launch request shared by Library, Deck Detail, and Crash Recovery.
 public struct StudyLaunchRequest: Identifiable, Sendable {
     public let id = UUID()
     public let deck: Deck
     public let cards: [Flashcard]
     public let mode: StudyMode
-    public let startingLives: Int?
     public let deckIds: [String]?
     public let deckTitles: [String]?
     public let restoredState: ActiveSessionState?
@@ -15,7 +13,6 @@ public struct StudyLaunchRequest: Identifiable, Sendable {
         deck: Deck,
         cards: [Flashcard],
         mode: StudyMode = .standard,
-        startingLives: Int? = nil,
         deckIds: [String]? = nil,
         deckTitles: [String]? = nil,
         restoredState: ActiveSessionState? = nil
@@ -23,15 +20,16 @@ public struct StudyLaunchRequest: Identifiable, Sendable {
         self.deck = deck
         self.cards = cards
         self.mode = mode
-        self.startingLives = startingLives
         self.deckIds = deckIds
         self.deckTitles = deckTitles
         self.restoredState = restoredState
     }
 }
 
-/// Distraction-free study stage with single centered glass card, inline multi-layer
-/// reveal, SM-2 rating bar, keyboard shortcuts, and crash-recovery interruption flow.
+/// Distraction-free study stage matching Figma Screen 4:
+/// - Editorial Unfold reveal (hairline rule + smooth expand)
+/// - Swift Glass Crossfade advance (180ms in-place dissolve)
+/// - Borderless floating Liquid Glass RecallDock (no 1–4 numerals, no colored dots, no outline boxes)
 public struct StudySessionView: View {
     @State private var vm: StudySessionViewModel
     @State private var showCardJump = false
@@ -56,7 +54,6 @@ public struct StudySessionView: View {
             deck: request.deck,
             cards: request.cards,
             mode: request.mode,
-            startingLives: request.startingLives,
             deckIds: request.deckIds,
             deckTitles: request.deckTitles,
             preferences: preferences,
@@ -67,39 +64,42 @@ public struct StudySessionView: View {
         self.onSessionFinished = onSessionFinished
     }
 
+    private var l10n: L10n { vm.preferences.l10n }
+
     public var body: some View {
+        let p = LunarPalette(for: colorScheme)
+
         VStack(spacing: 0) {
-            topBar
-            hairlineProgressStrip
+            topBar(palette: p)
+            hairlineProgressStrip(palette: p)
 
             if vm.isCompleted {
-                completionSummary
+                completionSummary(palette: p)
+                    .transition(.opacity)
             } else if let card = vm.currentCard {
                 ScrollView {
-                    centeredStudyCard(card)
+                    centeredStudyCard(card, palette: p)
+                        .id(card.id)
+                        .transition(.opacity.combined(with: .scale(scale: 0.975)))
                         .padding(.horizontal, LunarTokens.space6)
-                        .padding(.vertical, LunarTokens.space6)
+                        .padding(.vertical, LunarTokens.space8)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(LunarTokens.crossfadeAnimation, value: card.id)
 
-                Divider()
-                bottomRecallBar(for: card)
+                bottomRecallDock(for: card, palette: p)
+                    .padding(.horizontal, LunarTokens.space6)
+                    .padding(.bottom, LunarTokens.space6)
             } else {
                 ContentUnavailableView(
-                    "No Cards in Session",
-                    systemImage: "rectangle.stack",
-                    description: Text("Select cards to study.")
+                    l10n.noDecksYet,
+                    systemImage: "rectangle.stack"
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                Rectangle().fill(Color(nsColor: .windowBackgroundColor).opacity(0.55))
-            }
-        }
+        .background(p.canvas.ignoresSafeArea(.all))
         .background { keyboardShortcutBindings }
         .task {
             await vm.startSession()
@@ -117,41 +117,39 @@ public struct StudySessionView: View {
             isExplanationExpanded = false
         }
         .confirmationDialog(
-            "Leave Study Session",
+            l10n.leaveSessionTitle,
             isPresented: $showExitPrompt,
             titleVisibility: .visible
         ) {
             if vm.reviewedCount > 0 {
-                Button("Finish Early") {
+                Button(l10n.finishEarly) {
                     Task {
                         await vm.finishEarly()
                         await onSessionFinished()
                     }
                 }
             }
-            Button("Pause & Resume Later") {
+            Button(l10n.pauseResumeLater) {
                 Task {
                     await vm.pauseAndSaveForLater()
                     await onSessionFinished()
                     closeSession()
                 }
             }
-            Button("Discard Session", role: .destructive) {
+            Button(l10n.discardSession, role: .destructive) {
                 Task {
                     await vm.discardSession()
                     await onSessionFinished()
                     closeSession()
                 }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Reviewed \(vm.reviewedCount) of \(vm.totalCards) cards.")
+            Button(l10n.cancel, role: .cancel) {}
         }
     }
 
     // MARK: - Top Bar & Hairline Progress
 
-    private var topBar: some View {
+    private func topBar(palette p: LunarPalette) -> some View {
         HStack(spacing: LunarTokens.space3) {
             Button {
                 handleBackAction()
@@ -159,41 +157,37 @@ public struct StudySessionView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 12, weight: .semibold))
-                    Text("Back")
-                        .font(.system(size: 13, weight: .medium))
+                    Text(l10n.back)
                 }
             }
-            .buttonStyle(.borderless)
-
-            Divider().frame(height: 16)
+            .buttonStyle(LunarGhostButtonStyle())
 
             Text(vm.deck.title)
                 .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(p.textPrimary)
                 .lineLimit(1)
 
             Spacer()
 
-            if vm.isGauntletMode && !vm.isCompleted {
-                gauntletStatusPill
-                Spacer()
-            }
-
             if !vm.isCompleted && vm.totalCards > 0 {
                 Text("\(vm.currentIndex + 1) / \(vm.totalCards)")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(p.textMuted)
             }
 
             if vm.showTimer && !vm.isCompleted {
                 Text(vm.formattedElapsedTime)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, LunarTokens.space2)
+                    .foregroundStyle(p.textMuted)
             }
 
-            undoButton
+            Button(l10n.undo) {
+                Task { await vm.undoLastRating() }
+            }
+            .buttonStyle(LunarGhostButtonStyle())
+            .disabled(!vm.canUndo)
 
             Button {
                 showCardJump.toggle()
@@ -201,11 +195,10 @@ public struct StudySessionView: View {
                 Image(systemName: "list.number")
                     .font(.system(size: 13, weight: .medium))
             }
-            .buttonStyle(.borderless)
-            .help("Jump to Card")
+            .buttonStyle(LunarGhostButtonStyle())
             .disabled(vm.isCompleted || vm.queue.isEmpty)
             .popover(isPresented: $showCardJump, arrowEdge: .bottom) {
-                cardJumpPopover
+                cardJumpPopover(palette: p)
             }
 
             Button {
@@ -214,83 +207,61 @@ public struct StudySessionView: View {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 13, weight: .medium))
             }
-            .buttonStyle(.borderless)
-            .help("Session Options")
+            .buttonStyle(LunarGhostButtonStyle())
             .popover(isPresented: $showOptions, arrowEdge: .bottom) {
-                sessionOptionsPopover
+                sessionOptionsPopover(palette: p)
             }
         }
         .padding(.horizontal, LunarTokens.space5)
         .padding(.vertical, LunarTokens.space3)
     }
 
-    private var undoButton: some View {
-        Button {
-            Task { await vm.undoLastRating() }
-        } label: {
-            HStack(spacing: LunarTokens.space1) {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 11, weight: .medium))
-                Text("Undo")
-                    .font(.system(size: 12, weight: .medium))
-            }
-        }
-        .buttonStyle(MonochromeGlassButtonStyle(compact: true))
-        .disabled(!vm.canUndo)
-        .help("Undo last rating (⌘Z)")
-    }
-
-    private var hairlineProgressStrip: some View {
+    private func hairlineProgressStrip(palette p: LunarPalette) -> some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Rectangle()
-                    .fill(LunarTokens.neutralTrack)
+                    .fill(p.raised)
                 Rectangle()
-                    .fill(LunarTokens.neutralHighlight)
+                    .fill(p.accent)
                     .frame(width: max(0, proxy.size.width * vm.progressFraction))
-                    .animation(LunarTokens.revealAnimation, value: vm.progressFraction)
+                    .animation(LunarTokens.unfoldAnimation, value: vm.progressFraction)
             }
         }
         .frame(height: 2)
     }
 
-    // MARK: - Centered Glass Card
+    // MARK: - Editorial Flashcard Sheet
 
-    private func centeredStudyCard(_ card: Flashcard) -> some View {
-        VStack(alignment: .leading, spacing: LunarTokens.space5) {
-            // Quiet card header
-            HStack(spacing: LunarTokens.space2) {
-                CardTypeDot(card.cardType)
-                Text(card.cardType?.displayName ?? "Card")
+    private func centeredStudyCard(_ card: Flashcard, palette p: LunarPalette) -> some View {
+        VStack(alignment: .leading, spacing: LunarTokens.space4) {
+            if !card.topic.isEmpty || !card.cardType.isEmpty {
+                let contextLine = [card.topic, card.cardType]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · ")
+                Text(contextLine)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                if !card.topic.isEmpty {
-                    Text(card.topic)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                    .foregroundStyle(p.accent)
             }
 
-            // Prompt
             MathView(
                 content: card.front,
                 fontFamily: vm.preferences.fontFamily,
                 fontSize: vm.preferences.fontSize
             )
 
-            // Inline Multi-Layer Reveal (inside the same card, separated by 1px Dividers)
+            // Editorial Unfold: Progressive Hints
             if vm.revealedLayersCount > 0 {
                 let visibleLayers = Array(card.layers.prefix(vm.revealedLayersCount))
                 ForEach(Array(visibleLayers.enumerated()), id: \.element.id) { index, layer in
-                    Divider()
+                    Rectangle()
+                        .fill(p.hairline)
+                        .frame(height: 1)
+
                     VStack(alignment: .leading, spacing: LunarTokens.space2) {
-                        Text(layer.title.isEmpty ? "Step \(index + 1)" : layer.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        Text(layer.title.isEmpty ? "\(l10n.stepPrefix) \(index + 1)" : layer.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(p.textMuted)
 
                         MathView(
                             content: layer.content,
@@ -298,18 +269,20 @@ public struct StudySessionView: View {
                             fontSize: vm.preferences.fontSize
                         )
                     }
-                    .transition(.opacity)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
                 }
             }
 
-            // Answer & collapsed Derivation Notes
+            // Editorial Unfold: Answer
             if vm.isAnswerRevealed {
-                Divider()
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
 
                 VStack(alignment: .leading, spacing: LunarTokens.space2) {
-                    Text("Answer")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(LunarTokens.neutralHighlight)
+                    Text(l10n.answerHeading)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(p.accent)
 
                     MathView(
                         content: card.back,
@@ -317,12 +290,14 @@ public struct StudySessionView: View {
                         fontSize: vm.preferences.fontSize
                     )
                 }
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .offset(y: 8)))
 
                 if !card.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Divider()
+                    Rectangle()
+                        .fill(p.hairline)
+                        .frame(height: 1)
 
-                    DisclosureGroup("Derivation Notes", isExpanded: $isExplanationExpanded) {
+                    DisclosureGroup(l10n.notesDisclosure, isExpanded: $isExplanationExpanded) {
                         MathView(
                             content: card.explanation,
                             fontFamily: vm.preferences.fontFamily,
@@ -331,243 +306,115 @@ public struct StudySessionView: View {
                         .padding(.top, LunarTokens.space2)
                     }
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(p.textSecondary)
                 }
             }
         }
-        .padding(LunarTokens.space6)
+        .padding(LunarTokens.space8)
         .frame(maxWidth: 680, alignment: .leading)
-        .lunarGlassCard(cornerRadius: LunarTokens.panelRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.panelRadius)
         .frame(maxWidth: .infinity)
-        .animation(LunarTokens.revealAnimation, value: vm.revealedLayersCount)
-        .animation(LunarTokens.revealAnimation, value: vm.isAnswerRevealed)
+        .animation(LunarTokens.unfoldAnimation, value: vm.revealedLayersCount)
+        .animation(LunarTokens.unfoldAnimation, value: vm.isAnswerRevealed)
     }
 
-    // MARK: - Pinned Bottom Recall Bar
+    // MARK: - Unified Floating Liquid Glass Recall Dock
 
     @ViewBuilder
-    private func bottomRecallBar(for card: Flashcard) -> some View {
-        HStack {
-            Spacer()
-            if !vm.isAnswerRevealed {
-                preRevealBar(for: card)
-                    .frame(maxWidth: 680)
-            } else if vm.isGauntletMode {
-                gauntletBinaryBar
-                    .frame(maxWidth: 680)
-            } else {
-                postRevealRatingBar
-                    .frame(maxWidth: 680)
-            }
-            Spacer()
-        }
-        .padding(.horizontal, LunarTokens.space6)
-        .padding(.vertical, LunarTokens.space4)
-        .background {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                Rectangle().fill(Color(nsColor: .windowBackgroundColor).opacity(0.55))
-            }
-        }
-    }
-
-    private func preRevealBar(for card: Flashcard) -> some View {
-        HStack(spacing: LunarTokens.space3) {
-            if vm.hasMoreLayersToReveal {
-                Button {
-                    vm.revealNextStepOrAnswer()
-                } label: {
-                    HStack(spacing: LunarTokens.space2) {
-                        Text("Show Next Step (\(vm.revealedLayersCount + 1)/\(card.layers.count))")
-                            .monospacedDigit()
-                        KeycapLabel("Space", onProminentSurface: true)
+    private func bottomRecallDock(for card: Flashcard, palette p: LunarPalette) -> some View {
+        if !vm.isAnswerRevealed {
+            HStack(spacing: LunarTokens.space3) {
+                if vm.hasMoreLayersToReveal {
+                    Button {
+                        vm.revealNextStepOrAnswer()
+                    } label: {
+                        Text(l10n.showNextStep(vm.revealedLayersCount + 1, of: card.layers.count))
+                            .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(MonochromeProminentButtonStyle())
+                    .buttonStyle(LunarPrimaryButtonStyle())
 
-                Button("Show Answer") {
-                    vm.revealAnswer()
-                }
-                .buttonStyle(.bordered)
-                .font(.system(size: 13, weight: .medium))
-            } else {
-                Button {
-                    vm.revealAnswer()
-                } label: {
-                    HStack(spacing: LunarTokens.space2) {
-                        Text("Show Answer")
-                        KeycapLabel("Space", onProminentSurface: true)
+                    Button(l10n.showAnswer) {
+                        vm.revealAnswer()
                     }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(MonochromeProminentButtonStyle())
-            }
-        }
-    }
-
-    private var gauntletStatusPill: some View {
-        HStack(spacing: LunarTokens.space3) {
-            if let starting = vm.startingLives, let remaining = vm.livesLeft {
-                if starting <= 5 {
-                    HStack(spacing: 3) {
-                        ForEach(0..<starting, id: \.self) { index in
-                            Image(systemName: index < remaining ? "heart.fill" : "heart")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(index < remaining ? Color.primary : Color.secondary.opacity(0.45))
-                        }
-                    }
+                    .buttonStyle(LunarGlassButtonStyle())
                 } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: "heart.fill")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.primary)
-                        Text("\(remaining)")
-                            .font(.system(size: 12, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.primary)
+                    Button {
+                        vm.revealAnswer()
+                    } label: {
+                        Text(l10n.showAnswer)
+                            .frame(maxWidth: .infinity)
                     }
-                }
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "infinity")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Text("Unlimited")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    .buttonStyle(LunarPrimaryButtonStyle())
                 }
             }
-
-            Divider().frame(height: 12)
-
+            .padding(10)
+            .frame(maxWidth: 680)
+            .lunarLiquidGlassDock()
+        } else {
             HStack(spacing: 4) {
-                Image(systemName: "flame")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(vm.currentStreak > 0 ? LunarTokens.neutralHighlight : .secondary)
-                Text("\(vm.currentStreak)")
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(vm.currentStreak > 0 ? LunarTokens.neutralHighlight : .secondary)
-            }
-        }
-        .padding(.horizontal, LunarTokens.space3)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.04), in: Capsule(style: .continuous))
-        .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-        }
-    }
+                RecallSegment(
+                    title: l10n.rateAgain,
+                    interval: vm.predictions[1]?.label ?? "1d",
+                    isRecommended: false,
+                    isDisabled: vm.isSubmitting
+                ) {
+                    Task { await vm.submitRating(1) }
+                }
 
-    private var gauntletBinaryBar: some View {
-        HStack(spacing: LunarTokens.space3) {
-            Button {
-                Task { await vm.submitGauntletAnswer(knewIt: false) }
-            } label: {
-                HStack(spacing: LunarTokens.space2) {
-                    Text("Missed")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    if vm.livesLeft != nil {
-                        Text("-1 life")
-                            .font(.system(size: 11))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    KeycapLabel("1 / ←")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, LunarTokens.space2 + 2)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                        .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-                }
-            }
-            .buttonStyle(QuietPressButtonStyle())
-            .disabled(vm.isSubmitting)
+                verticalHairline(palette: p)
 
-            Button {
-                Task { await vm.submitGauntletAnswer(knewIt: true) }
-            } label: {
-                HStack(spacing: LunarTokens.space2) {
-                    Text("Knew It")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    KeycapLabel("2 / →")
+                RecallSegment(
+                    title: l10n.rateHard,
+                    interval: vm.predictions[2]?.label ?? "2d",
+                    isRecommended: false,
+                    isDisabled: vm.isSubmitting
+                ) {
+                    Task { await vm.submitRating(2) }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, LunarTokens.space2 + 2)
-                .background(
-                    Color.primary.opacity(0.08),
-                    in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.28), lineWidth: 1)
+
+                verticalHairline(palette: p)
+
+                RecallSegment(
+                    title: l10n.rateGood,
+                    interval: vm.predictions[3]?.label ?? "6d",
+                    isRecommended: true,
+                    isDisabled: vm.isSubmitting
+                ) {
+                    Task { await vm.submitRating(3) }
+                }
+
+                verticalHairline(palette: p)
+
+                RecallSegment(
+                    title: l10n.rateEasy,
+                    interval: vm.predictions[4]?.label ?? "14d",
+                    isRecommended: false,
+                    isDisabled: vm.isSubmitting
+                ) {
+                    Task { await vm.submitRating(4) }
                 }
             }
-            .buttonStyle(QuietPressButtonStyle())
-            .disabled(vm.isSubmitting)
+            .padding(6)
+            .frame(maxWidth: 680)
+            .lunarLiquidGlassDock()
         }
     }
 
-    private var postRevealRatingBar: some View {
-        HStack(spacing: LunarTokens.space3) {
-            RatingButton(
-                title: "Again",
-                interval: vm.predictions[1]?.label ?? "1d",
-                keycap: "1",
-                isPrimary: false,
-                isSubmitting: vm.isSubmitting
-            ) {
-                Task { await vm.submitRating(1) }
-            }
-
-            RatingButton(
-                title: "Hard",
-                interval: vm.predictions[2]?.label ?? "1d",
-                keycap: "2",
-                isPrimary: false,
-                isSubmitting: vm.isSubmitting
-            ) {
-                Task { await vm.submitRating(2) }
-            }
-
-            RatingButton(
-                title: "Good",
-                interval: vm.predictions[3]?.label ?? "1d",
-                keycap: "3",
-                isPrimary: true,
-                isSubmitting: vm.isSubmitting
-            ) {
-                Task { await vm.submitRating(3) }
-            }
-
-            RatingButton(
-                title: "Easy",
-                interval: vm.predictions[4]?.label ?? "4d",
-                keycap: "4",
-                isPrimary: false,
-                isSubmitting: vm.isSubmitting
-            ) {
-                Task { await vm.submitRating(4) }
-            }
-        }
+    private func verticalHairline(palette p: LunarPalette) -> some View {
+        Rectangle()
+            .fill(p.hairline)
+            .frame(width: 1, height: 26)
     }
 
     // MARK: - Popovers
 
-    private var cardJumpPopover: some View {
+    private func cardJumpPopover(palette p: LunarPalette) -> some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
-            Text("Cards in Session")
+            Text(vm.deck.title)
                 .font(.system(size: 13, weight: .semibold))
 
-            Divider()
-
             ScrollView {
-                VStack(spacing: LunarTokens.space1) {
+                VStack(spacing: 2) {
                     ForEach(Array(vm.queue.enumerated()), id: \.element.id) { idx, card in
                         let isCurrent = idx == vm.currentIndex
                         let isReviewed = vm.reviewedCardIDs.contains(card.id)
@@ -577,16 +424,14 @@ public struct StudySessionView: View {
                         } label: {
                             HStack(spacing: LunarTokens.space2) {
                                 Text("\(idx + 1)")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.system(size: 11, design: .monospaced))
                                     .monospacedDigit()
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(p.textMuted)
                                     .frame(width: 24, alignment: .trailing)
 
-                                CardTypeDot(card.cardType)
-
-                                Text(card.front.replacingOccurrences(of: "\n", with: " "))
+                                Text(MathPlainText.format(card.front).replacingOccurrences(of: "\n", with: " "))
                                     .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(p.textPrimary)
                                     .lineLimit(1)
 
                                 Spacer()
@@ -594,13 +439,13 @@ public struct StudySessionView: View {
                                 if isReviewed {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(LunarTokens.neutralHighlight)
+                                        .foregroundStyle(p.accent)
                                 }
                             }
                             .padding(.horizontal, LunarTokens.space2)
                             .padding(.vertical, 6)
                             .background(
-                                isCurrent ? Color.primary.opacity(0.08) : Color.clear,
+                                isCurrent ? p.raised : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                             )
                         }
@@ -614,113 +459,82 @@ public struct StudySessionView: View {
         .frame(width: 340)
     }
 
-    private var sessionOptionsPopover: some View {
+    private func sessionOptionsPopover(palette p: LunarPalette) -> some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
-            Text("Session Options")
-                .font(.system(size: 13, weight: .semibold))
-
-            Group {
-                Toggle("Shuffle remaining cards", isOn: Binding(
-                    get: { vm.isShuffled },
-                    set: { _ in
-                        Task { await vm.toggleShuffle() }
-                    }
-                ))
-
-                Toggle("Sound cues", isOn: $vm.soundEnabled)
-
-                Toggle("Show elapsed timer", isOn: $vm.showTimer)
-            }
-            .font(.system(size: 12))
-            .toggleStyle(MonochromeGlassToggleStyle())
-
-            Divider()
-
-            Button("Restart Session") {
-                showOptions = false
-                Task { await vm.restart() }
-            }
-            .font(.system(size: 12, weight: .medium))
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: LunarTokens.space2) {
-                Text("Keyboard Shortcuts")
-                    .font(.system(size: 12, weight: .semibold))
-
-                ShortcutRow(action: "Next step / Reveal", keys: ["Space", "↓"])
-                ShortcutRow(action: "Rate recall", keys: ["1–4"])
-                ShortcutRow(action: "Undo rating", keys: ["⌘Z"])
-                ShortcutRow(action: "Toggle shuffle", keys: ["S"])
-                ShortcutRow(action: "Leave session", keys: ["Esc"])
-            }
+            Toggle(l10n.isItalian ? "Mescola rimanenti" : "Shuffle remaining", isOn: Binding(
+                get: { vm.isShuffled },
+                set: { _ in Task { await vm.toggleShuffle() } }
+            ))
+            Toggle(l10n.soundEffectsLabel, isOn: $vm.soundEnabled)
+            Toggle(l10n.isItalian ? "Mostra cronometro" : "Show elapsed timer", isOn: $vm.showTimer)
         }
+        .font(.system(size: 12))
+        .toggleStyle(MonochromeGlassToggleStyle())
         .padding(LunarTokens.space4)
         .frame(width: 260)
     }
 
-    // MARK: - Calm Completion Summary
+    // MARK: - Completion Summary
 
-    private var completionTitle: String {
-        if vm.isOutOfLives { return "Out of Lives" }
-        if vm.isGauntletMode { return "Gauntlet Complete" }
-        return "Session Complete"
-    }
-
-    private var completionSummary: some View {
+    private func completionSummary(palette p: LunarPalette) -> some View {
         VStack(spacing: LunarTokens.space6) {
             VStack(spacing: LunarTokens.space2) {
-                Image(systemName: vm.isOutOfLives ? "heart.slash" : "checkmark.circle")
+                Image(systemName: "checkmark.circle")
                     .font(.system(size: 28, weight: .regular))
-                    .foregroundStyle(vm.isOutOfLives ? .secondary : LunarTokens.neutralHighlight)
+                    .foregroundStyle(p.accent)
 
-                Text(completionTitle)
+                Text(l10n.sessionComplete)
                     .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
 
                 Text(vm.deck.title)
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(p.textSecondary)
             }
 
             HStack(spacing: LunarTokens.space6) {
-                CompletionStat(label: "Reviewed", value: "\(vm.reviewedCount)")
-                Divider().frame(height: 28)
-                CompletionStat(label: "Accuracy", value: "\(vm.accuracyPercent)%")
-                if vm.isGauntletMode {
-                    Divider().frame(height: 28)
-                    CompletionStat(label: "Best Streak", value: "\(vm.bestStreak)")
-                    if let lives = vm.livesLeft {
-                        Divider().frame(height: 28)
-                        CompletionStat(label: "Lives Left", value: "\(lives)")
-                    }
-                }
-                Divider().frame(height: 28)
-                CompletionStat(label: "Elapsed", value: vm.formattedElapsedTime)
+                statCol(label: l10n.isItalian ? "Riviste" : "Reviewed", value: "\(vm.reviewedCount)", palette: p)
+                verticalHairline(palette: p)
+                statCol(label: l10n.statRetention, value: "\(vm.accuracyPercent)%", palette: p)
+                verticalHairline(palette: p)
+                statCol(label: l10n.isItalian ? "Tempo" : "Elapsed", value: vm.formattedElapsedTime, palette: p)
             }
             .padding(.horizontal, LunarTokens.space6)
             .padding(.vertical, LunarTokens.space4)
-            .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+            .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
 
             HStack(spacing: LunarTokens.space3) {
-                Button("Study Again") {
+                Button(l10n.studyAgain) {
                     Task { await vm.restart() }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(LunarGlassButtonStyle())
 
-                Button("Done") {
+                Button(l10n.done) {
                     Task {
                         await onSessionFinished()
                         closeSession()
                     }
                 }
-                .buttonStyle(MonochromeProminentButtonStyle())
+                .buttonStyle(LunarPrimaryButtonStyle())
             }
         }
         .padding(LunarTokens.space8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Keyboard Shortcuts
+    private func statCol(label: String, value: String, palette p: LunarPalette) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.system(size: 18, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(p.textPrimary)
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(p.textMuted)
+        }
+    }
+
+    // MARK: - Keyboard Shortcuts (silent, zero visual keycap clutter)
 
     private var keyboardShortcutBindings: some View {
         Group {
@@ -738,44 +552,24 @@ public struct StudySessionView: View {
 
             Button("") {
                 guard !vm.isCompleted, vm.isAnswerRevealed, !showExitPrompt else { return }
-                if vm.isGauntletMode {
-                    Task { await vm.submitGauntletAnswer(knewIt: false) }
-                } else {
-                    Task { await vm.submitRating(1) }
-                }
+                Task { await vm.submitRating(1) }
             }
             .keyboardShortcut("1", modifiers: [])
 
             Button("") {
                 guard !vm.isCompleted, vm.isAnswerRevealed, !showExitPrompt else { return }
-                if vm.isGauntletMode {
-                    Task { await vm.submitGauntletAnswer(knewIt: true) }
-                } else {
-                    Task { await vm.submitRating(2) }
-                }
+                Task { await vm.submitRating(2) }
             }
             .keyboardShortcut("2", modifiers: [])
 
             Button("") {
-                guard !vm.isCompleted, vm.isAnswerRevealed, vm.isGauntletMode, !showExitPrompt else { return }
-                Task { await vm.submitGauntletAnswer(knewIt: false) }
-            }
-            .keyboardShortcut(.leftArrow, modifiers: [])
-
-            Button("") {
-                guard !vm.isCompleted, vm.isAnswerRevealed, vm.isGauntletMode, !showExitPrompt else { return }
-                Task { await vm.submitGauntletAnswer(knewIt: true) }
-            }
-            .keyboardShortcut(.rightArrow, modifiers: [])
-
-            Button("") {
-                guard !vm.isCompleted, vm.isAnswerRevealed, !vm.isGauntletMode, !showExitPrompt else { return }
+                guard !vm.isCompleted, vm.isAnswerRevealed, !showExitPrompt else { return }
                 Task { await vm.submitRating(3) }
             }
             .keyboardShortcut("3", modifiers: [])
 
             Button("") {
-                guard !vm.isCompleted, vm.isAnswerRevealed, !vm.isGauntletMode, !showExitPrompt else { return }
+                guard !vm.isCompleted, vm.isAnswerRevealed, !showExitPrompt else { return }
                 Task { await vm.submitRating(4) }
             }
             .keyboardShortcut("4", modifiers: [])
@@ -801,8 +595,9 @@ public struct StudySessionView: View {
     }
 
     private func handleBackAction() {
-        if vm.isCompleted || vm.queue.isEmpty {
+        if vm.isCompleted || vm.reviewedCount == 0 {
             Task {
+                await vm.discardSession()
                 await onSessionFinished()
                 closeSession()
             }
@@ -820,87 +615,51 @@ public struct StudySessionView: View {
     }
 }
 
-// MARK: - Supporting Views
-
-private struct RatingButton: View {
+private struct RecallSegment: View {
     let title: String
     let interval: String
-    let keycap: String
-    let isPrimary: Bool
-    let isSubmitting: Bool
+    let isRecommended: Bool
+    let isDisabled: Bool
     let action: () -> Void
 
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let p = LunarPalette(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
         Button(action: action) {
-            VStack(spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isPrimary ? LunarTokens.neutralHighlight : .primary)
-                    KeycapLabel(keycap)
-                }
+            VStack(spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: isRecommended ? .semibold : .medium))
+                    .foregroundStyle(p.textPrimary)
+
                 Text(interval)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isRecommended ? p.accent : p.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, LunarTokens.space2 + 2)
+            .padding(.vertical, 10)
             .background(
-                Color.primary.opacity(isHovered ? 0.08 : 0.04),
-                in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+                (isRecommended || isHovered) ? p.raised.opacity(isHovered && !isRecommended ? 0.65 : 1.0) : Color.clear,
+                in: shape
             )
-            .overlay {
-                RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                    .strokeBorder(
-                        isPrimary
-                            ? Color.primary.opacity(0.32)
-                            : LunarTokens.hairlineBorder(),
-                        lineWidth: 1
-                    )
-            }
+            .contentShape(shape)
         }
-        .buttonStyle(QuietPressButtonStyle())
+        .buttonStyle(SwissSegmentPressStyle())
+        .disabled(isDisabled)
         .onHover { isHovered = $0 }
-        .disabled(isSubmitting)
+        .animation(LunarTokens.hoverAnimation, value: isHovered)
     }
 }
 
-private struct CompletionStat: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 18, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-        }
-    }
-}
-
-private struct ShortcutRow: View {
-    let action: String
-    let keys: [String]
-
-    var body: some View {
-        HStack {
-            Text(action)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Spacer()
-            HStack(spacing: 4) {
-                ForEach(keys, id: \.self) { key in
-                    KeycapLabel(key)
-                }
-            }
-        }
+private struct SwissSegmentPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.972 : 1.0)
+            .offset(y: configuration.isPressed ? 1.0 : 0)
+            .animation(LunarTokens.pressAnimation, value: configuration.isPressed)
     }
 }

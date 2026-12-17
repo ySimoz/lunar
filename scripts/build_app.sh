@@ -16,13 +16,13 @@ done
 case "$MODE" in
   debug)
     SWIFT_CONFIG="debug"
-    GO_LDFLAGS=""
+    RUST_FLAGS=""
     APP_NAME="Lunar Debug"
     BUNDLE_ID="com.lunar.macos.debug"
     ;;
   release)
     SWIFT_CONFIG="release"
-    GO_LDFLAGS="-s -w"
+    RUST_FLAGS="--release"
     APP_NAME="Lunar"
     BUNDLE_ID="com.lunar.macos"
     ;;
@@ -34,7 +34,7 @@ esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-CORE_DIR="$ROOT_DIR/core"
+RUST_CORE_DIR="$ROOT_DIR/rust-core"
 SWIFT_DIR="$ROOT_DIR/LunarApp"
 BUILD_DIR="$ROOT_DIR/build/$MODE"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
@@ -52,15 +52,10 @@ echo "==> Generating AppIcon.icns ($MODE)"
 ICNS_PATH="$BUILD_DIR/AppIcon.icns"
 "$SCRIPT_DIR/generate_icns.sh" "$SCRIPT_DIR/AppIcon.svg" "$ICNS_PATH"
 
-echo "==> Building lunar-core (Go, $MODE)"
-CORE_BIN="$BUILD_DIR/lunar-core"
+echo "==> Building lunar-core (Rust staticlib, release)"
 (
-  cd "$CORE_DIR"
-  if [[ -n "$GO_LDFLAGS" ]]; then
-    go build -ldflags="$GO_LDFLAGS" -o "$CORE_BIN" ./cmd/lunar-core
-  else
-    go build -o "$CORE_BIN" ./cmd/lunar-core
-  fi
+  cd "$RUST_CORE_DIR"
+  MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release
 )
 
 echo "==> Building LunarApp (Swift, $SWIFT_CONFIG)"
@@ -88,11 +83,15 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$SWIFT_EXEC" "$MACOS_DIR/Lunar"
 chmod +x "$MACOS_DIR/Lunar"
 
-cp "$CORE_BIN" "$MACOS_DIR/lunar-core"
-chmod +x "$MACOS_DIR/lunar-core"
-
 cp "$ICNS_PATH" "$RESOURCES_DIR/AppIcon.icns"
 cp -R "$SWIFT_BUNDLE" "$RESOURCES_DIR/LunarApp_LunarApp.bundle"
+
+mkdir -p "$RESOURCES_DIR/en.lproj" "$RESOURCES_DIR/it.lproj"
+cat > "$RESOURCES_DIR/en.lproj/InfoPlist.strings" <<STRINGS
+"CFBundleName" = "$APP_NAME";
+"CFBundleDisplayName" = "$APP_NAME";
+STRINGS
+cp "$RESOURCES_DIR/en.lproj/InfoPlist.strings" "$RESOURCES_DIR/it.lproj/InfoPlist.strings"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -101,6 +100,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>it</string>
+  </array>
   <key>CFBundleDisplayName</key>
   <string>$APP_NAME</string>
   <key>CFBundleExecutable</key>

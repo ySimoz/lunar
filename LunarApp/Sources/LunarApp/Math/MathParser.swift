@@ -380,23 +380,25 @@ public enum MathParser {
     ) -> String {
         let isDark = (colorScheme == .dark)
 
-        let textPrimary = isDark ? "rgba(255, 255, 255, 0.92)" : "rgba(15, 23, 42, 0.92)"
-        let textSecondary = isDark ? "rgba(255, 255, 255, 0.64)" : "rgba(15, 23, 42, 0.64)"
-        let surface = isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)"
-        let border = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)"
-        let accent = isDark ? "rgba(244, 244, 245, 0.45)" : "rgba(24, 24, 27, 0.40)"
+        let textPrimary = isDark ? "#F1F2F6" : "#1C1A17"
+        let textSecondary = isDark ? "#9DA2B0" : "#575148"
+        let surface = isDark ? "#21242B" : "#EFECE4"
+        let border = isDark ? "rgba(241, 242, 246, 0.08)" : "rgba(28, 26, 23, 0.08)"
+        let accent = isDark ? "#9BB8DA" : "#2E4A6B"
 
         let basePx: Int = switch fontSize {
-        case "sm": compact ? 12 : 13
-        case "lg": compact ? 14 : 16
-        case "xl": compact ? 15 : 18
-        default: compact ? 13 : 14
+        case "sm": compact ? 13 : 16
+        case "lg": compact ? 15 : 20
+        case "xl": compact ? 16 : 22
+        default: compact ? 14 : 18
         }
 
         let bodyFontStack: String = switch fontFamily {
         case "mono": "ui-monospace, 'SF Mono', Menlo, monospace"
         case "sans": "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
-        default: "'New York', 'STIX Two Text', Georgia, serif"
+        case "literata": "'Literata', 'New York', ui-serif, Georgia, serif"
+        case "stix": "'STIX Two Text', 'New York', ui-serif, Georgia, serif"
+        default: "'New York', ui-serif, 'STIX Two Text', Georgia, serif"
         }
 
         let expressions: [[String: Any]] = parsed.mathExpressions.map {
@@ -439,23 +441,25 @@ public enum MathParser {
     ) -> String {
         let isDark = (colorScheme == .dark)
 
-        let textPrimary = isDark ? "rgba(255, 255, 255, 0.92)" : "rgba(15, 23, 42, 0.92)"
-        let textSecondary = isDark ? "rgba(255, 255, 255, 0.64)" : "rgba(15, 23, 42, 0.64)"
-        let surface = isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.04)"
-        let border = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.08)"
-        let accent = isDark ? "rgba(244, 244, 245, 0.45)" : "rgba(24, 24, 27, 0.40)"
+        let textPrimary = isDark ? "#F1F2F6" : "#1C1A17"
+        let textSecondary = isDark ? "#9DA2B0" : "#575148"
+        let surface = isDark ? "#21242B" : "#EFECE4"
+        let border = isDark ? "rgba(241, 242, 246, 0.08)" : "rgba(28, 26, 23, 0.08)"
+        let accent = isDark ? "#9BB8DA" : "#2E4A6B"
 
         let basePx: Int = switch fontSize {
-        case "sm": compact ? 12 : 13
-        case "lg": compact ? 14 : 16
-        case "xl": compact ? 15 : 18
-        default: compact ? 13 : 14
+        case "sm": compact ? 13 : 16
+        case "lg": compact ? 15 : 20
+        case "xl": compact ? 16 : 22
+        default: compact ? 14 : 18
         }
 
         let bodyFontStack: String = switch fontFamily {
         case "mono": "ui-monospace, 'SF Mono', Menlo, monospace"
         case "sans": "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
-        default: "'New York', 'STIX Two Text', Georgia, serif"
+        case "literata": "'Literata', 'New York', ui-serif, Georgia, serif"
+        case "stix": "'STIX Two Text', 'New York', ui-serif, Georgia, serif"
+        default: "'New York', ui-serif, 'STIX Two Text', Georgia, serif"
         }
 
         let initialPayloadJSON = buildUpdatePayloadJSON(

@@ -71,11 +71,11 @@ private actor StudyMockClient: CoreClientProtocol {
 
     func undoReview(cardID: String) async throws -> Flashcard {
         if shouldFailUndo {
-            throw CoreClientError.serverError(statusCode: 409, message: "No review to undo")
+            throw CoreClientError.backendError("No review to undo")
         }
         undoCalls.append(cardID)
         guard var stack = reviewHistoryStack[cardID], let previous = stack.popLast() else {
-            throw CoreClientError.serverError(statusCode: 409, message: "No review to undo")
+            throw CoreClientError.backendError("No review to undo")
         }
         reviewHistoryStack[cardID] = stack
         if let idx = cards.firstIndex(where: { $0.id == cardID }) {
@@ -146,6 +146,10 @@ private actor StudyMockClient: CoreClientProtocol {
     func transferCards(cardIds: [String], targetDeckId: String, targetTopic: String?, targetIndex: Int?) async throws -> Int {
         cardIds.count
     }
+
+    func listConceptMaps() async throws -> [ConceptMap] { [] }
+    func saveConceptMap(_ map: ConceptMap) async throws -> ConceptMap { map }
+    func deleteConceptMap(id: String) async throws {}
 }
 
 @Suite("StudySessionViewModel Reveal, Shuffle, SM-2 & Crash Recovery")
@@ -159,7 +163,7 @@ struct StudySessionViewModelTests {
                 deckId: "deck-study",
                 topic: "Limits",
                 order: 0,
-                cardType: .definition,
+                cardType: "definition",
                 front: "Limit definition",
                 back: "Epsilon-delta",
                 layers: [
@@ -172,7 +176,7 @@ struct StudySessionViewModelTests {
                 deckId: "deck-study",
                 topic: "Sequences",
                 order: 1,
-                cardType: .theorem,
+                cardType: "theorem",
                 front: "Bolzano-Weierstrass",
                 back: "Convergent subsequence",
                 layers: [
@@ -184,7 +188,7 @@ struct StudySessionViewModelTests {
                 deckId: "deck-study",
                 topic: "Series",
                 order: 2,
-                cardType: .example,
+                cardType: "example",
                 front: "Harmonic series",
                 back: "Diverges",
                 layers: []
@@ -194,7 +198,7 @@ struct StudySessionViewModelTests {
                 deckId: "deck-study",
                 topic: "Series",
                 order: 3,
-                cardType: .theorem,
+                cardType: "theorem",
                 front: "Alternating series test",
                 back: "Leibniz criterion",
                 layers: []
@@ -322,7 +326,6 @@ struct StudySessionViewModelTests {
             reviewedCardIds: ["c4", "c3"],
             correctCount: 2,
             incorrectCount: 0,
-            livesLeft: nil,
             startedAt: "2026-11-17T10:00:00Z"
         )
         let recoveredVM = StudySessionViewModel(
@@ -411,44 +414,6 @@ struct StudySessionViewModelTests {
         // Second empty guard after draining stack
         await vm.undoLastRating()
         #expect(await mock.undoCalls.count == 2)
-    }
-
-    @Test("Undo restores lost life and exits game-over in Gauntlet survival without calling backend undo")
-    func gauntletWrongRatingLifeRestoration() async {
-        let (deck, cards) = sampleDeckAndCards()
-        let subset = Array(cards.prefix(2))
-        let mock = StudyMockClient(cards: subset)
-
-        let vm = StudySessionViewModel(
-            deck: deck,
-            cards: subset,
-            mode: .survival,
-            startingLives: 1,
-            client: mock,
-            audioPlayer: SpyAudioPlayer()
-        )
-        await vm.startSession()
-        #expect(vm.livesLeft == 1)
-
-        vm.revealAnswer()
-        await vm.submitGauntletAnswer(knewIt: false)
-        #expect(vm.livesLeft == 0)
-        #expect(vm.isOutOfLives)
-        #expect(vm.isCompleted)
-        #expect(vm.incorrectCount == 1)
-        #expect(vm.canUndo)
-
-        await vm.undoLastRating()
-        #expect(!vm.isCompleted)
-        #expect(!vm.isOutOfLives)
-        #expect(vm.livesLeft == 1)
-        #expect(vm.incorrectCount == 0)
-        #expect(vm.currentIndex == 0)
-        #expect(vm.currentCard?.id == "c1")
-        #expect(!vm.isAnswerRevealed)
-        #expect(!vm.canUndo)
-        #expect(await mock.undoCalls.isEmpty)
-        #expect(await mock.savedActiveStates.last?.livesLeft == 1)
     }
 
     @Test("Backend undo failure preserves undo stack and exposes errorMessage")

@@ -654,7 +654,7 @@ public struct GrapherView: View {
                     .foregroundStyle(.secondary)
 
                     Button {
-                        withAnimation(LunarTokens.revealAnimation) {
+                        withAnimation(LunarTokens.unfoldAnimation) {
                             grapherVM.isConsoleExpanded = false
                         }
                     } label: {
@@ -692,7 +692,7 @@ public struct GrapherView: View {
                     .frame(height: 168)
                     .onChange(of: grapherVM.casHistory.count) { _, _ in
                         if let lastId = grapherVM.casHistory.last?.id {
-                            withAnimation(LunarTokens.revealAnimation) {
+                            withAnimation(LunarTokens.unfoldAnimation) {
                                 proxy.scrollTo(lastId, anchor: .bottom)
                             }
                         }
@@ -718,7 +718,7 @@ public struct GrapherView: View {
 
                 if !grapherVM.casHistory.isEmpty && !grapherVM.isConsoleExpanded {
                     Button {
-                        withAnimation(LunarTokens.revealAnimation) {
+                        withAnimation(LunarTokens.unfoldAnimation) {
                             grapherVM.isConsoleExpanded = true
                         }
                     } label: {
@@ -737,7 +737,7 @@ public struct GrapherView: View {
                 Button("Run") {
                     grapherVM.submitCAS()
                 }
-                .buttonStyle(MonochromeProminentButtonStyle(compact: true))
+                .buttonStyle(LunarPrimaryButtonStyle(compact: true))
                 .disabled(grapherVM.casInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.horizontal, LunarTokens.space4)
@@ -1293,7 +1293,7 @@ private struct ParameterSliderRow: View {
                         Button("Apply") {
                             commitBounds()
                         }
-                        .buttonStyle(MonochromeProminentButtonStyle(compact: true))
+                        .buttonStyle(LunarPrimaryButtonStyle(compact: true))
                     }
                 }
                 .padding(.top, 2)
@@ -1301,7 +1301,7 @@ private struct ParameterSliderRow: View {
         }
         .padding(.horizontal, LunarTokens.space3)
         .padding(.vertical, LunarTokens.space2)
-        .lunarGlassCard(cornerRadius: LunarTokens.controlRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.controlRadius)
     }
 
     private func boundField(label: String, text: Binding<String>) -> some View {
@@ -1594,7 +1594,7 @@ private struct EquationRow: View {
         }
         .padding(.horizontal, LunarTokens.space3)
         .padding(.vertical, LunarTokens.space2)
-        .lunarGlassCard(cornerRadius: LunarTokens.controlRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.controlRadius)
         .onAppear {
             if draftExpression != entry.expression {
                 draftExpression = entry.expression
@@ -2022,6 +2022,6 @@ private struct CASHistoryRow: View {
         }
         .padding(.horizontal, LunarTokens.space3)
         .padding(.vertical, LunarTokens.space2)
-        .lunarGlassCard(cornerRadius: LunarTokens.controlRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.controlRadius)
     }
 }

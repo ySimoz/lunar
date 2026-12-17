@@ -86,6 +86,10 @@ private actor SettingsMockClient: CoreClientProtocol {
     func transferCards(cardIds: [String], targetDeckId: String, targetTopic: String?, targetIndex: Int?) async throws -> Int {
         cardIds.count
     }
+
+    func listConceptMaps() async throws -> [ConceptMap] { [] }
+    func saveConceptMap(_ map: ConceptMap) async throws -> ConceptMap { map }
+    func deleteConceptMap(id: String) async throws {}
 }
 
 @Suite("Pomodoro, 2D Grapher Math & Settings")
@@ -208,7 +212,8 @@ struct PomodoroAndToolsTests {
             prefs.fontFamily = "mono"
             prefs.fontSize = "lg"
             prefs.autoRevealSteps = true
-            prefs.defaultLives = 5
+            prefs.language = "it"
+            prefs.hapticsEnabled = false
             prefs.colorMode = "light"
         }
 
@@ -217,7 +222,8 @@ struct PomodoroAndToolsTests {
         #expect(recorded[0].fontFamily == "mono")
         #expect(recorded[0].fontSize == "lg")
         #expect(recorded[0].autoRevealSteps == true)
-        #expect(recorded[0].defaultLives == 5)
+        #expect(recorded[0].language == "it")
+        #expect(recorded[0].hapticsEnabled == false)
         #expect(recorded[0].colorMode == "light")
     }
 

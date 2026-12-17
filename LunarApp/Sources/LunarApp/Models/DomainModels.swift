@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// Complexity tier of a deck or flashcard, matching Go `domain.Difficulty`.
+/// Complexity tier of a deck or flashcard.
 public enum Difficulty: String, Codable, CaseIterable, Sendable, Identifiable {
     case easy
     case medium
@@ -9,6 +9,10 @@ public enum Difficulty: String, Codable, CaseIterable, Sendable, Identifiable {
     case master
 
     public var id: String { rawValue }
+
+    public func displayName(in l10n: L10n = L10n(.system)) -> String {
+        l10n.difficultyName(rawValue)
+    }
 
     public var displayName: String {
         switch self {
@@ -20,58 +24,14 @@ public enum Difficulty: String, Codable, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// Pedagogical role of a mathematical flashcard, matching Go `domain.CardType`.
-public enum CardType: String, Codable, CaseIterable, Sendable, Identifiable {
-    case definition
-    case theorem
-    case example
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .definition: "Definition"
-        case .theorem: "Theorem"
-        case .example: "Example"
-        }
-    }
-}
-
-/// One of the 11 supported mathematics disciplines, matching Go `domain.SubjectCategory`.
-public enum SubjectCategory: String, Codable, CaseIterable, Sendable, Identifiable {
-    case calculus = "Calculus"
-    case linearAlgebra = "Linear Algebra"
-    case realAnalysis = "Real Analysis"
-    case complexAnalysis = "Complex Analysis"
-    case abstractAlgebra = "Abstract Algebra"
-    case topology = "Topology"
-    case probabilityStatistics = "Probability & Statistics"
-    case discreteMath = "Discrete Math"
-    case differentialEquations = "Differential Equations"
-    case geometry = "Geometry"
-    case generalMath = "General Math"
-
-    public var id: String { rawValue }
-}
-
-/// Study session mode, matching Go `domain.StudyMode`.
+/// Study session mode (standard SM-2 spaced repetition).
 public enum StudyMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case standard
-    case mixed
-    case survival
 
     public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .standard: "Standard"
-        case .mixed: "Mixed"
-        case .survival: "Survival"
-        }
-    }
 }
 
-/// Progressive-reveal hint or proof step on a card, matching Go `domain.CardLayer`.
+/// Progressive-reveal hint step on a card.
 public struct CardLayer: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -84,7 +44,7 @@ public struct CardLayer: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Single spaced-repetition rating event, matching Go `domain.ReviewLog`.
+/// Single spaced-repetition rating event.
 public struct ReviewLog: Codable, Hashable, Sendable, Identifiable {
     public var timestamp: String
     public var rating: Int
@@ -101,13 +61,13 @@ public struct ReviewLog: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Mathematical deck entity, matching Go `domain.Deck`.
+/// Flashcard deck entity supporting any academic discipline (Law, Math, Sciences, Humanities, custom).
 public struct Deck: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var userId: String
     public var title: String
     public var description: String
-    public var category: SubjectCategory
+    public var category: String
     public var difficulty: Difficulty
     public var color: String
     public var cardCount: Int
@@ -121,9 +81,9 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
         userId: String = "default",
         title: String,
         description: String = "",
-        category: SubjectCategory = .generalMath,
+        category: String = "General",
         difficulty: Difficulty = .medium,
-        color: String = "emerald",
+        color: String = "slate",
         cardCount: Int = 0,
         dueCount: Int = 0,
         chapters: [String] = [],
@@ -155,9 +115,10 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
         userId = try c.decodeIfPresent(String.self, forKey: .userId) ?? "default"
         title = try c.decode(String.self, forKey: .title)
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
-        category = try c.decodeIfPresent(SubjectCategory.self, forKey: .category) ?? .generalMath
+        let rawCat = try c.decodeIfPresent(String.self, forKey: .category) ?? "General"
+        category = rawCat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "General" : rawCat
         difficulty = try c.decodeIfPresent(Difficulty.self, forKey: .difficulty) ?? .medium
-        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "indigo"
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "slate"
         cardCount = try c.decodeIfPresent(Int.self, forKey: .cardCount) ?? 0
         dueCount = try c.decodeIfPresent(Int.self, forKey: .dueCount) ?? 0
         chapters = try c.decodeIfPresent([String].self, forKey: .chapters) ?? []
@@ -166,31 +127,31 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Learning stage classification matching Go `srs.GetCardMasteryStatus`.
+/// Learning stage classification matching Rust `srs::get_card_mastery_status`.
 public enum CardMasteryStage: String, Sendable, CaseIterable {
     case new
     case learning
     case reviewing
     case mastered
 
-    public var label: String {
+    public func label(in l10n: L10n = L10n(.system)) -> String {
         switch self {
-        case .new: "New"
-        case .learning: "Learning"
-        case .reviewing: "Reviewing"
-        case .mastered: "Mastered"
+        case .new: l10n.stageNew
+        case .learning: l10n.stageLearning
+        case .reviewing: l10n.stageReviewing
+        case .mastered: l10n.stageMastered
         }
     }
 }
 
-/// Multi-layer mathematical flashcard and SM-2 state, matching Go `domain.Flashcard`.
+/// Multi-layer flashcard and SM-2 scheduling state.
 public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var deckId: String
     public var userId: String
     public var topic: String
     public var order: Int
-    public var cardType: CardType?
+    public var cardType: String
     public var front: String
     public var back: String
     public var layers: [CardLayer]
@@ -215,7 +176,7 @@ public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
         userId: String = "default",
         topic: String = "",
         order: Int = 0,
-        cardType: CardType? = nil,
+        cardType: String = "",
         front: String,
         back: String,
         layers: [CardLayer] = [],
@@ -274,11 +235,7 @@ public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
         userId = try c.decodeIfPresent(String.self, forKey: .userId) ?? "default"
         topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? ""
         order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
-        if let rawType = try c.decodeIfPresent(String.self, forKey: .cardType), !rawType.isEmpty {
-            cardType = CardType(rawValue: rawType)
-        } else {
-            cardType = nil
-        }
+        cardType = try c.decodeIfPresent(String.self, forKey: .cardType) ?? ""
         front = try c.decode(String.self, forKey: .front)
         back = try c.decode(String.self, forKey: .back)
         layers = try c.decodeIfPresent([CardLayer].self, forKey: .layers) ?? []
@@ -298,42 +255,6 @@ public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
     }
 
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(deckId, forKey: .deckId)
-        try c.encode(userId, forKey: .userId)
-        if !topic.isEmpty {
-            try c.encode(topic, forKey: .topic)
-        }
-        try c.encode(order, forKey: .order)
-        if let cardType {
-            try c.encode(cardType, forKey: .cardType)
-        }
-        try c.encode(front, forKey: .front)
-        try c.encode(back, forKey: .back)
-        try c.encode(layers, forKey: .layers)
-        if !explanation.isEmpty {
-            try c.encode(explanation, forKey: .explanation)
-        }
-        try c.encode(difficulty, forKey: .difficulty)
-        try c.encode(tags, forKey: .tags)
-        try c.encode(repetition, forKey: .repetition)
-        try c.encode(intervalDays, forKey: .intervalDays)
-        try c.encode(easeFactor, forKey: .easeFactor)
-        try c.encode(nextReviewDate, forKey: .nextReviewDate)
-        if !lastReviewed.isEmpty {
-            try c.encode(lastReviewed, forKey: .lastReviewed)
-        }
-        try c.encode(totalReviews, forKey: .totalReviews)
-        try c.encode(correctCount, forKey: .correctCount)
-        try c.encode(incorrectCount, forKey: .incorrectCount)
-        try c.encode(history, forKey: .history)
-        try c.encode(createdAt, forKey: .createdAt)
-        try c.encode(updatedAt, forKey: .updatedAt)
-    }
-
-    /// Mirrors Go `srs.IsCardDue`.
     public func isDue(relativeTo now: Date = Date()) -> Bool {
         if nextReviewDate.isEmpty || totalReviews == 0 {
             return true
@@ -344,7 +265,6 @@ public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
         return dueAt <= now
     }
 
-    /// Mirrors Go `srs.GetCardMasteryStatus`.
     public var masteryStage: CardMasteryStage {
         if totalReviews == 0 {
             return .new
@@ -359,13 +279,11 @@ public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
         return .reviewing
     }
 
-    /// Accuracy percentage (0...100), nil when unreviewed.
     public var accuracyPercent: Int? {
         guard totalReviews > 0 else { return nil }
         return Int((Double(correctCount) / Double(totalReviews) * 100.0).rounded())
     }
 
-    /// Formats `intervalDays` matching Go `srs.FormatIntervalDays`.
     public var formattedInterval: String {
         Self.formatIntervalDays(intervalDays)
     }
@@ -389,7 +307,7 @@ public struct Flashcard: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Completed study or gauntlet run, matching Go `domain.StudySessionRecord`.
+/// Completed study session record.
 public struct StudySessionRecord: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var userId: String
@@ -399,20 +317,18 @@ public struct StudySessionRecord: Codable, Hashable, Sendable, Identifiable {
     public var cardsReviewed: Int
     public var correctCount: Int
     public var incorrectCount: Int
-    public var livesLeft: Int?
     public var durationSeconds: Int
     public var completedAt: String
 
     public init(
         id: String = "",
         userId: String = "default",
-        mode: StudyMode,
+        mode: StudyMode = .standard,
         deckIds: [String] = [],
         deckTitles: [String] = [],
         cardsReviewed: Int = 0,
         correctCount: Int = 0,
         incorrectCount: Int = 0,
-        livesLeft: Int? = nil,
         durationSeconds: Int = 0,
         completedAt: String = ""
     ) {
@@ -424,33 +340,31 @@ public struct StudySessionRecord: Codable, Hashable, Sendable, Identifiable {
         self.cardsReviewed = cardsReviewed
         self.correctCount = correctCount
         self.incorrectCount = incorrectCount
-        self.livesLeft = livesLeft
         self.durationSeconds = durationSeconds
         self.completedAt = completedAt
     }
 
     enum CodingKeys: String, CodingKey {
         case id, userId, mode, deckIds, deckTitles, cardsReviewed
-        case correctCount, incorrectCount, livesLeft, durationSeconds, completedAt
+        case correctCount, incorrectCount, durationSeconds, completedAt
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         userId = try c.decodeIfPresent(String.self, forKey: .userId) ?? "default"
-        mode = try c.decode(StudyMode.self, forKey: .mode)
+        mode = (try? c.decodeIfPresent(StudyMode.self, forKey: .mode)) ?? .standard
         deckIds = try c.decodeIfPresent([String].self, forKey: .deckIds) ?? []
         deckTitles = try c.decodeIfPresent([String].self, forKey: .deckTitles) ?? []
         cardsReviewed = try c.decodeIfPresent(Int.self, forKey: .cardsReviewed) ?? 0
         correctCount = try c.decodeIfPresent(Int.self, forKey: .correctCount) ?? 0
         incorrectCount = try c.decodeIfPresent(Int.self, forKey: .incorrectCount) ?? 0
-        livesLeft = try c.decodeIfPresent(Int.self, forKey: .livesLeft)
         durationSeconds = try c.decodeIfPresent(Int.self, forKey: .durationSeconds) ?? 0
         completedAt = try c.decodeIfPresent(String.self, forKey: .completedAt) ?? ""
     }
 }
 
-/// Crash-recovery snapshot of an active study session, matching Go `domain.ActiveSessionState`.
+/// Crash-recovery snapshot of an active study session.
 public struct ActiveSessionState: Codable, Hashable, Sendable {
     public var sessionId: String
     public var deckId: String?
@@ -461,20 +375,18 @@ public struct ActiveSessionState: Codable, Hashable, Sendable {
     public var reviewedCardIds: [String]
     public var correctCount: Int
     public var incorrectCount: Int
-    public var livesLeft: Int?
     public var startedAt: String
 
     public init(
         sessionId: String,
         deckId: String? = nil,
         deckIds: [String] = [],
-        mode: StudyMode,
+        mode: StudyMode = .standard,
         currentIndex: Int = 0,
         cardIds: [String] = [],
         reviewedCardIds: [String] = [],
         correctCount: Int = 0,
         incorrectCount: Int = 0,
-        livesLeft: Int? = nil,
         startedAt: String = ""
     ) {
         self.sessionId = sessionId
@@ -486,13 +398,12 @@ public struct ActiveSessionState: Codable, Hashable, Sendable {
         self.reviewedCardIds = reviewedCardIds
         self.correctCount = correctCount
         self.incorrectCount = incorrectCount
-        self.livesLeft = livesLeft
         self.startedAt = startedAt
     }
 
     enum CodingKeys: String, CodingKey {
         case sessionId, deckId, deckIds, mode, currentIndex
-        case cardIds, reviewedCardIds, correctCount, incorrectCount, livesLeft, startedAt
+        case cardIds, reviewedCardIds, correctCount, incorrectCount, startedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -500,56 +411,107 @@ public struct ActiveSessionState: Codable, Hashable, Sendable {
         sessionId = try c.decode(String.self, forKey: .sessionId)
         deckId = try c.decodeIfPresent(String.self, forKey: .deckId)
         deckIds = try c.decodeIfPresent([String].self, forKey: .deckIds) ?? []
-        mode = try c.decode(StudyMode.self, forKey: .mode)
+        mode = (try? c.decodeIfPresent(StudyMode.self, forKey: .mode)) ?? .standard
         currentIndex = try c.decodeIfPresent(Int.self, forKey: .currentIndex) ?? 0
         cardIds = try c.decodeIfPresent([String].self, forKey: .cardIds) ?? []
         reviewedCardIds = try c.decodeIfPresent([String].self, forKey: .reviewedCardIds) ?? []
         correctCount = try c.decodeIfPresent(Int.self, forKey: .correctCount) ?? 0
         incorrectCount = try c.decodeIfPresent(Int.self, forKey: .incorrectCount) ?? 0
-        livesLeft = try c.decodeIfPresent(Int.self, forKey: .livesLeft)
         startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt) ?? ""
     }
 }
 
-/// Persisted display, audio, and study behavior settings, matching Go `domain.UserPreferences`.
+/// Persisted display, localization, haptics, audio, and optional plugin preferences.
 public struct UserPreferences: Codable, Hashable, Sendable {
     public var fontFamily: String
     public var fontSize: String
-    public var retroUIFont: String?
-    public var theme: String
-    public var colorMode: String?
+    public var colorMode: String
+    public var language: String
     public var soundEnabled: Bool
-    public var defaultLives: Int
+    public var hapticsEnabled: Bool
     public var autoRevealSteps: Bool
-    public var showHelperDescriptions: Bool
-    public var clockStyle: String?
+    public var enabledPlugins: [String]
+    public var clockStyle: String
 
     public init(
-        fontFamily: String = "serif",
+        fontFamily: String = "new-york",
         fontSize: String = "base",
-        retroUIFont: String? = "share-tech",
-        theme: String = "lunar-emerald",
-        colorMode: String? = "dark",
+        colorMode: String = "dark",
+        language: String = "system",
         soundEnabled: Bool = true,
-        defaultLives: Int = 3,
+        hapticsEnabled: Bool = true,
         autoRevealSteps: Bool = false,
-        showHelperDescriptions: Bool = false,
-        clockStyle: String? = "circular"
+        enabledPlugins: [String] = [],
+        clockStyle: String = "circular"
     ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
-        self.retroUIFont = retroUIFont
-        self.theme = theme
         self.colorMode = colorMode
+        self.language = language
         self.soundEnabled = soundEnabled
-        self.defaultLives = defaultLives
+        self.hapticsEnabled = hapticsEnabled
         self.autoRevealSteps = autoRevealSteps
-        self.showHelperDescriptions = showHelperDescriptions
+        self.enabledPlugins = enabledPlugins
         self.clockStyle = clockStyle
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case fontFamily, fontSize, colorMode, language, soundEnabled
+        case hapticsEnabled, autoRevealSteps, enabledPlugins, clockStyle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fontFamily = try c.decodeIfPresent(String.self, forKey: .fontFamily) ?? "new-york"
+        fontSize = try c.decodeIfPresent(String.self, forKey: .fontSize) ?? "base"
+        colorMode = try c.decodeIfPresent(String.self, forKey: .colorMode) ?? "dark"
+        language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
+        soundEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundEnabled) ?? true
+        hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
+        autoRevealSteps = try c.decodeIfPresent(Bool.self, forKey: .autoRevealSteps) ?? false
+        enabledPlugins = try c.decodeIfPresent([String].self, forKey: .enabledPlugins) ?? []
+        clockStyle = try c.decodeIfPresent(String.self, forKey: .clockStyle) ?? "circular"
+    }
+
+    public var appLanguage: AppLanguage {
+        AppLanguage(rawValue: language) ?? .system
+    }
+
+    public var l10n: L10n {
+        L10n(appLanguage)
     }
 }
 
-/// Projected next interval for a rating button, matching Go `srs.IntervalPrediction`.
+/// Spatial concept map record prepared for the upcoming Map Maker tool.
+public struct ConceptMap: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var deckId: String?
+    public var title: String
+    public var nodesJson: String
+    public var edgesJson: String
+    public var createdAt: String
+    public var updatedAt: String
+
+    public init(
+        id: String = "",
+        deckId: String? = nil,
+        title: String,
+        nodesJson: String = "[]",
+        edgesJson: String = "[]",
+        createdAt: String = "",
+        updatedAt: String = ""
+    ) {
+        self.id = id
+        self.deckId = deckId
+        self.title = title
+        self.nodesJson = nodesJson
+        self.edgesJson = edgesJson
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+/// Projected next interval for a rating button.
 public struct IntervalPrediction: Codable, Hashable, Sendable {
     public var days: Int
     public var label: String
@@ -562,7 +524,6 @@ public struct IntervalPrediction: Codable, Hashable, Sendable {
 
 // MARK: - Import / Export Models
 
-/// Supported deck export/import formats, matching Go `internal/io.Format`.
 public enum IOFormat: String, Codable, CaseIterable, Sendable, Identifiable {
     case markdown = "md"
     case anki = "anki"
@@ -621,7 +582,6 @@ public enum IOFormat: String, Codable, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// Library counts returned by `POST /api/restore`, matching Go `store.RestoreCounts`.
 public struct RestoreResult: Codable, Hashable, Sendable {
     public var decks: Int
     public var cards: Int
@@ -632,7 +592,6 @@ public struct RestoreResult: Codable, Hashable, Sendable {
     }
 }
 
-/// Export payload returned by `GET /api/decks/{id}/export`.
 public struct ExportResult: Codable, Hashable, Sendable {
     public var filename: String
     public var content: String
@@ -645,13 +604,12 @@ public struct ExportResult: Codable, Hashable, Sendable {
     }
 }
 
-/// Import request payload sent to `POST /api/import`.
 public struct ImportRequest: Codable, Hashable, Sendable {
     public var format: String
     public var content: String
     public var targetDeckId: String?
     public var newDeckTitle: String?
-    public var category: SubjectCategory?
+    public var category: String?
     public var targetTopic: String?
 
     public init(
@@ -659,7 +617,7 @@ public struct ImportRequest: Codable, Hashable, Sendable {
         content: String,
         targetDeckId: String? = nil,
         newDeckTitle: String? = nil,
-        category: SubjectCategory? = nil,
+        category: String? = nil,
         targetTopic: String? = nil
     ) {
         self.format = format.rawValue
@@ -671,7 +629,6 @@ public struct ImportRequest: Codable, Hashable, Sendable {
     }
 }
 
-/// Import response payload returned by `POST /api/import`.
 public struct ImportResult: Codable, Hashable, Sendable {
     public var deck: Deck
     public var importedCount: Int
@@ -684,7 +641,6 @@ public struct ImportResult: Codable, Hashable, Sendable {
     }
 }
 
-/// Request payload for `POST /api/cards/transfer`, matching Go `domain.TransferCardsRequest`.
 public struct TransferCardsRequest: Codable, Hashable, Sendable {
     public var cardIds: [String]
     public var targetDeckId: String
@@ -706,7 +662,6 @@ public struct TransferCardsRequest: Codable, Hashable, Sendable {
 
 // MARK: - Analytics & Streaks Models
 
-/// Learning-stage distribution matching Go `stats.MasteryPipeline`.
 public struct MasteryPipeline: Codable, Hashable, Sendable {
     public var newCount: Int
     public var learningCount: Int
@@ -729,7 +684,6 @@ public struct MasteryPipeline: Codable, Hashable, Sendable {
     }
 }
 
-/// Per-deck mastery & ease metrics matching Go `stats.DeckBreakdown`.
 public struct DeckBreakdown: Codable, Hashable, Sendable, Identifiable {
     public var deckId: String
     public var title: String
@@ -760,7 +714,6 @@ public struct DeckBreakdown: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// One local calendar day's review and study-time totals, matching Go `stats.DailyActivity`.
 public struct DailyActivity: Codable, Hashable, Sendable, Identifiable {
     public var date: String
     public var reviews: Int
@@ -784,7 +737,6 @@ public struct DailyActivity: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Global KPIs, mastery pipeline, deck breakdowns, and daily activity matching Go `stats.Summary`.
 public struct StatsSummary: Codable, Hashable, Sendable {
     public var totalCards: Int
     public var dueCards: Int

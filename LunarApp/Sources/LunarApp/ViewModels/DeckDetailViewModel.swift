@@ -22,7 +22,7 @@ public final class DeckDetailViewModel {
 
     public var deck: Deck
     public var cards: [Flashcard] = []
-    public var filterType: CardType? = nil
+    public var filterChapter: String? = nil
     public var filterDifficulty: Difficulty? = nil
     public var dueOnly: Bool = false
     public var searchQuery: String = ""
@@ -55,7 +55,7 @@ public final class DeckDetailViewModel {
     public var filteredCards: [Flashcard] {
         Self.filterCards(
             cards,
-            cardType: filterType,
+            chapter: filterChapter,
             difficulty: filterDifficulty,
             dueOnly: dueOnly,
             searchQuery: searchQuery
@@ -84,7 +84,7 @@ public final class DeckDetailViewModel {
     }
 
     public var hasActiveFilters: Bool {
-        filterType != nil || filterDifficulty != nil || dueOnly || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        filterChapter != nil || filterDifficulty != nil || dueOnly || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Reorder is safe when no filter narrows a chapter's cards.
@@ -96,7 +96,7 @@ public final class DeckDetailViewModel {
 
     public nonisolated static func filterCards(
         _ cards: [Flashcard],
-        cardType: CardType? = nil,
+        chapter: String? = nil,
         difficulty: Difficulty? = nil,
         dueOnly: Bool = false,
         searchQuery: String = "",
@@ -105,8 +105,12 @@ public final class DeckDetailViewModel {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         return cards.filter { card in
-            if let cardType, card.cardType != cardType {
-                return false
+            if let chapter, !chapter.isEmpty {
+                let cardChapter = card.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolved = cardChapter.isEmpty ? uncategorizedChapterTitle : cardChapter
+                if resolved != chapter {
+                    return false
+                }
             }
             if let difficulty, card.difficulty != difficulty {
                 return false
@@ -179,7 +183,7 @@ public final class DeckDetailViewModel {
             selectedCardID = nil
             isMultiSelectMode = false
             selectedCardIDs.removeAll()
-            filterType = nil
+            filterChapter = nil
             filterDifficulty = nil
             dueOnly = false
             searchQuery = ""
@@ -208,7 +212,7 @@ public final class DeckDetailViewModel {
     }
 
     public func clearFilters() {
-        filterType = nil
+        filterChapter = nil
         filterDifficulty = nil
         dueOnly = false
         searchQuery = ""

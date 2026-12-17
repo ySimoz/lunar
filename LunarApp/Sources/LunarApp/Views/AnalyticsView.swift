@@ -4,10 +4,17 @@ import SwiftUI
 /// Analytics dashboard with segmented `Overview | Cards` sub-views:
 /// zero-scroll 2-column desktop Overview and full-height Card Inspector.
 public struct AnalyticsView: View {
-    private enum AnalyticsTab: String, CaseIterable, Identifiable {
-        case overview = "Overview"
-        case cards = "Cards"
-        var id: String { rawValue }
+    private enum AnalyticsTab: CaseIterable, Identifiable {
+        case overview
+        case cards
+        var id: Self { self }
+
+        func label(in l10n: L10n) -> String {
+            switch self {
+            case .overview: l10n.isItalian ? "Panoramica" : "Overview"
+            case .cards: l10n.isItalian ? "Schede" : "Cards"
+            }
+        }
     }
 
     @Bindable var libraryVM: LibraryViewModel
@@ -36,7 +43,7 @@ public struct AnalyticsView: View {
             HStack(spacing: LunarTokens.space4) {
                 LunarSegmentedControl(
                     selection: $selectedTab,
-                    options: AnalyticsTab.allCases.map { ($0, $0.rawValue) }
+                    options: AnalyticsTab.allCases.map { ($0, $0.label(in: libraryVM.l10n)) }
                 )
 
                 if let error = statsVM.errorMessage {
@@ -58,7 +65,8 @@ public struct AnalyticsView: View {
         }
         .padding(LunarTokens.space6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle("Analytics")
+        .background(LunarPalette(for: colorScheme).canvas)
+        .navigationTitle(libraryVM.l10n.navAnalytics)
         .inspector(isPresented: $showInspector) {
             CardStatsInspector(
                 card: selectedCard,
@@ -101,7 +109,8 @@ public struct AnalyticsView: View {
                     deck: deck,
                     existingCard: card,
                     fontFamily: libraryVM.preferences.fontFamily,
-                    fontSize: libraryVM.preferences.fontSize
+                    fontSize: libraryVM.preferences.fontSize,
+                    l10n: libraryVM.l10n
                 ) { updated in
                     Task {
                         if let client {
@@ -139,34 +148,35 @@ public struct AnalyticsView: View {
     // MARK: - 4-Cell KPI Strip
 
     private func kpiStrip(_ summary: StatsSummary) -> some View {
-        HStack(spacing: 0) {
+        let l10n = libraryVM.l10n
+        return HStack(spacing: 0) {
             KPIStripCell(
-                label: "Retention",
+                label: l10n.statRetention,
                 value: "\(summary.retentionRate)%",
-                detail: "\(summary.totalCorrect) / \(summary.totalReviews) correct"
+                detail: "\(summary.totalCorrect) / \(summary.totalReviews)"
             )
             Divider().frame(height: 36)
             KPIStripCell(
-                label: "Mastered",
+                label: l10n.stageMastered,
                 value: "\(summary.masteryPipeline.masteredCount)",
-                detail: "\(summary.masteryPipeline.masteredPercent)% of \(summary.totalCards)"
+                detail: "\(summary.masteryPipeline.masteredPercent)% / \(summary.totalCards)"
             )
             Divider().frame(height: 36)
             KPIStripCell(
-                label: "Reviews",
+                label: l10n.isItalian ? "Ripassi" : "Reviews",
                 value: "\(summary.totalReviews)",
-                detail: "\(summary.dueCards) due now"
+                detail: l10n.dueCount(summary.dueCards)
             )
             Divider().frame(height: 36)
             KPIStripCell(
-                label: "Streak",
+                label: l10n.statStreak,
                 value: "\(summary.currentStreakDays)d",
-                detail: "Best \(summary.longestStreakDays)d",
+                detail: "\(summary.longestStreakDays)d max",
                 accentValue: summary.currentStreakDays > 0
             )
         }
         .padding(.vertical, LunarTokens.space4)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
     }
 
     // MARK: - Hero Swift Chart
@@ -205,7 +215,7 @@ public struct AnalyticsView: View {
                             x: .value("Date", date, unit: .day),
                             y: .value("Reviews", day.reviews)
                         )
-                        .foregroundStyle(LunarTokens.neutralHighlight)
+                        .foregroundStyle(LunarTokens.accent(colorScheme))
                         .cornerRadius(3)
                     }
                 }
@@ -232,7 +242,7 @@ public struct AnalyticsView: View {
         }
         .padding(LunarTokens.space5)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .lunarGlassCard(cornerRadius: LunarTokens.panelRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.panelRadius)
     }
 
     // MARK: - Memory Pipeline
@@ -244,12 +254,15 @@ public struct AnalyticsView: View {
         let learningFrac = Double(pipeline.learningCount) / Double(total)
         let newFrac = Double(pipeline.newCount) / Double(total)
 
+        let l10n = libraryVM.l10n
+        let accent = LunarTokens.accent(colorScheme)
+
         return VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack {
-                Text("Memory Pipeline")
+                Text(l10n.masteryPipeline)
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Text("\(totalCards) total")
+                Text(l10n.cardsCount(totalCards))
                     .font(.system(size: 12))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -260,7 +273,7 @@ public struct AnalyticsView: View {
                 HStack(spacing: 2) {
                     if pipeline.masteredCount > 0 {
                         RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(LunarTokens.neutralHighlight)
+                            .fill(accent)
                             .frame(width: max(4, width * masteredFrac))
                     }
                     if pipeline.reviewCount > 0 {
@@ -282,26 +295,26 @@ public struct AnalyticsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 8)
-            .background(LunarTokens.neutralTrack, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .background(LunarTokens.hairline(colorScheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
 
             HStack(spacing: LunarTokens.space5) {
                 PipelineLegendItem(
-                    label: "Mastered",
+                    label: l10n.stageMastered,
                     count: pipeline.masteredCount,
-                    color: LunarTokens.neutralHighlight
+                    color: accent
                 )
                 PipelineLegendItem(
-                    label: "Reviewing",
+                    label: l10n.stageReviewing,
                     count: pipeline.reviewCount,
                     color: Color.primary.opacity(0.45)
                 )
                 PipelineLegendItem(
-                    label: "Learning",
+                    label: l10n.stageLearning,
                     count: pipeline.learningCount,
                     color: Color.primary.opacity(0.22)
                 )
                 PipelineLegendItem(
-                    label: "New",
+                    label: l10n.stageNew,
                     count: pipeline.newCount,
                     color: Color.primary.opacity(0.09)
                 )
@@ -309,7 +322,7 @@ public struct AnalyticsView: View {
             }
         }
         .padding(LunarTokens.space5)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
     }
 
     // MARK: - Deck Breakdown
@@ -368,7 +381,7 @@ public struct AnalyticsView: View {
         }
         .padding(LunarTokens.space5)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
     }
 
     // MARK: - Card Inspector Section
@@ -382,7 +395,7 @@ public struct AnalyticsView: View {
 
         return VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack(spacing: LunarTokens.space3) {
-                Text("Card Inspector")
+                Text(libraryVM.l10n.isItalian ? "Schede" : "Card Inspector")
                     .font(.system(size: 14, weight: .semibold))
 
                 Spacer()
@@ -397,7 +410,7 @@ public struct AnalyticsView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
 
-                    TextField("", text: $statsVM.inspectorSearch, prompt: Text("Search cards"))
+                    TextField("", text: $statsVM.inspectorSearch, prompt: Text(libraryVM.l10n.searchPlaceholder))
                         .accessibilityLabel("Filter cards")
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
@@ -425,7 +438,7 @@ public struct AnalyticsView: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
                         .strokeBorder(
-                            isCardSearchFocused ? Color.primary.opacity(0.28) : LunarTokens.hairlineBorder(),
+                            isCardSearchFocused ? Color.primary.opacity(0.28) : LunarTokens.hairline(colorScheme),
                             lineWidth: 1
                         )
                         .allowsHitTesting(false)
@@ -434,9 +447,9 @@ public struct AnalyticsView: View {
 
             if filtered.isEmpty {
                 ContentUnavailableView(
-                    "No Matching Cards",
+                    libraryVM.l10n.noDecksYet,
                     systemImage: "magnifyingglass",
-                    description: Text("Adjust or clear the filter to inspect cards.")
+                    description: Text(libraryVM.l10n.searchPlaceholder)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -449,8 +462,6 @@ public struct AnalyticsView: View {
                                 showInspector = true
                             } label: {
                                 HStack(spacing: LunarTokens.space3) {
-                                    CardTypeDot(card.cardType)
-
                                     Text(MathPlainText.format(card.front))
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(.primary)
@@ -458,22 +469,22 @@ public struct AnalyticsView: View {
 
                                     Spacer()
 
-                                    Text(card.masteryStage.label)
+                                    Text(card.masteryStage.label(in: libraryVM.l10n))
                                         .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
                                         .frame(width: 68, alignment: .trailing)
 
-                                    Text("Int \(card.formattedInterval)")
+                                    Text(card.formattedInterval)
                                         .font(.system(size: 11))
                                         .monospacedDigit()
-                                        .foregroundStyle(card.isDue() ? LunarTokens.neutralHighlight : .secondary)
+                                        .foregroundStyle(card.isDue() ? LunarTokens.accent(colorScheme) : .secondary)
                                         .frame(width: 68, alignment: .trailing)
 
-                                    Text("Ease \(String(format: "%.2f", card.easeFactor))")
+                                    Text(String(format: "%.2f", card.easeFactor))
                                         .font(.system(size: 11))
                                         .monospacedDigit()
                                         .foregroundStyle(card.easeFactor < StatsViewModel.lowEaseThreshold ? .primary : .secondary)
-                                        .frame(width: 72, alignment: .trailing)
+                                        .frame(width: 60, alignment: .trailing)
                                 }
                                 .padding(.horizontal, LunarTokens.space3)
                                 .padding(.vertical, LunarTokens.space2)
@@ -495,7 +506,7 @@ public struct AnalyticsView: View {
         }
         .padding(LunarTokens.space5)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
     }
 }
 
@@ -514,7 +525,7 @@ private struct KPIStripCell: View {
             Text(value)
                 .font(.system(size: 20, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(accentValue ? LunarTokens.neutralHighlight : .primary)
+                .foregroundStyle(accentValue ? LunarTokens.accent(colorScheme) : .primary)
             Text(detail)
                 .font(.system(size: 11))
                 .monospacedDigit()

@@ -77,8 +77,7 @@ public final class CardDragCoordinator {
     }
 }
 
-/// Coordinates bounded drag-and-drop reordering of deck cards inside the `Library` grid
-/// when `Custom Order` is active and no category or search filters are applied.
+/// Coordinates bounded drag-and-drop reordering of deck cards inside the `Library` grid.
 @Observable
 @MainActor
 public final class DeckDragCoordinator {
@@ -144,17 +143,17 @@ public final class DeckDragCoordinator {
     }
 }
 
-/// Primary sidebar navigation items for the Lunar macOS shell.
+/// Primary sidebar navigation destinations for Lunar.
 public enum SidebarDestination: Hashable, Sendable {
     case today
-    case gauntlet
     case library
     case deck(String)
     case analytics
-    case tools
+    case focusTimer
+    case plugins
+    case plugin(String)
 }
 
-/// Pure metrics helpers for deck and library summaries.
 public enum DeckMetrics {
     public static func masteredCount(in cards: [Flashcard]) -> Int {
         cards.reduce(0) { $0 + ($1.masteryStage == .mastered ? 1 : 0) }
@@ -170,7 +169,6 @@ public enum DeckMetrics {
     }
 }
 
-/// Coordinates the deck library, sidebar counts, search filtering, preferences, and deck CRUD.
 @Observable
 @MainActor
 public final class LibraryViewModel {
@@ -199,7 +197,9 @@ public final class LibraryViewModel {
         self.client = client
     }
 
-    // MARK: - Computed Summaries & Filtering
+    public var l10n: L10n {
+        preferences.l10n
+    }
 
     public var totalCards: Int {
         decks.reduce(0) { $0 + $1.cardCount }
@@ -229,7 +229,25 @@ public final class LibraryViewModel {
         DeckMetrics.masteryPercent(for: cards(for: deckId))
     }
 
-    /// Returns decks filtered for the active library mode (`allDecks` or `dueToday`) and `searchQuery`.
+    public func isPluginEnabled(_ pluginID: String) -> Bool {
+        preferences.enabledPlugins.contains(pluginID)
+    }
+
+    public func setPlugin(_ pluginID: String, enabled: Bool) async {
+        var next = preferences
+        if enabled {
+            if !next.enabledPlugins.contains(pluginID) {
+                next.enabledPlugins.append(pluginID)
+            }
+        } else {
+            next.enabledPlugins.removeAll { $0 == pluginID }
+            if selection == .plugin(pluginID) {
+                selection = .plugins
+            }
+        }
+        await updatePreferences(next)
+    }
+
     public func filteredDecks(onlyDue: Bool) -> [Deck] {
         let base = onlyDue ? decks.filter { $0.dueCount > 0 } : decks
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -239,8 +257,9 @@ public final class LibraryViewModel {
         return base.filter { deck in
             if deck.title.lowercased().contains(lowered)
                 || deck.description.lowercased().contains(lowered)
-                || deck.category.rawValue.lowercased().contains(lowered)
-                || deck.difficulty.displayName.lowercased().contains(lowered)
+                || deck.category.lowercased().contains(lowered)
+                || l10n.subjectDisplay(deck.category).lowercased().contains(lowered)
+                || deck.difficulty.displayName(in: l10n).lowercased().contains(lowered)
             {
                 return true
             }
@@ -257,7 +276,6 @@ public final class LibraryViewModel {
         decks.first { $0.id == id }
     }
 
-    /// Returns ordered chapter names combining `deck.chapters` and distinct card topics.
     public func chapterNames(for deck: Deck) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -321,7 +339,7 @@ public final class LibraryViewModel {
         }
         let syntheticDeck = Deck(
             id: firstId,
-            title: "Gauntlet (\(ids.count) decks)",
+            title: l10n.isItalian ? "Ripasso di oggi" : "Due Today",
             cardCount: pooledCards.count
         )
         return (syntheticDeck, pooledCards, state)
@@ -372,15 +390,16 @@ public final class LibraryViewModel {
     public func createDeck(
         title: String,
         description: String,
-        category: SubjectCategory,
+        category: String,
         difficulty: Difficulty,
         chapters: [String]
     ) async -> Deck? {
         guard let client else { return nil }
+        let trimmedCat = category.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = Deck(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             description: description.trimmingCharacters(in: .whitespacesAndNewlines),
-            category: category,
+            category: trimmedCat.isEmpty ? "General" : trimmedCat,
             difficulty: difficulty,
             color: "slate",
             chapters: chapters
@@ -498,7 +517,7 @@ public final class LibraryViewModel {
         }
         let syntheticDeck = Deck(
             id: firstDeck.id,
-            title: "Due Today",
+            title: l10n.isItalian ? "Ripasso di oggi" : "Due Today",
             cardCount: dueCards.count,
             dueCount: dueCards.count
         )
@@ -511,7 +530,27 @@ public final class LibraryViewModel {
         )
     }
 
+    public func transferCard(cardId: String, toDeckId: String) async {
+        guard let client else { return }
+        if let card = allLoadedCards.first(where: { $0.id == cardId }), card.deckId == toDeckId {
+            return
+        }
+        do {
+            _ = try await client.transferCards(
+                cardIds: [cardId],
+                targetDeckId: toDeckId,
+                targetTopic: nil,
+                targetIndex: nil
+            )
+            await loadAll()
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     public func updatePreferences(_ updated: UserPreferences) async {
+        preferences = updated
         guard let client else { return }
         do {
             self.preferences = try await client.updatePreferences(updated)
@@ -523,7 +562,7 @@ public final class LibraryViewModel {
 
     public func exportBackup() async throws -> Data {
         guard let client else {
-            throw CoreClientError.unexpectedResponse
+            throw CoreClientError.storeClosed
         }
         return try await client.backupDatabase()
     }
@@ -531,7 +570,7 @@ public final class LibraryViewModel {
     @discardableResult
     public func restoreBackup(_ data: Data) async throws -> RestoreResult {
         guard let client else {
-            throw CoreClientError.unexpectedResponse
+            throw CoreClientError.storeClosed
         }
         let result = try await client.restoreDatabase(data)
         await loadAll()

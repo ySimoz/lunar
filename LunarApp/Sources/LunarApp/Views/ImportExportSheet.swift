@@ -35,6 +35,7 @@ public struct ImportExportSheet: View {
     @State private var isShowingFileImporter = false
     @State private var copyResetTask: Task<Void, Never>?
 
+    public let l10n: L10n
     public let onImportComplete: @MainActor (ImportResult) async -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -45,6 +46,7 @@ public struct ImportExportSheet: View {
         initialDeckId: String? = nil,
         initialTab: ImportExportTab = .export,
         client: (any CoreClientProtocol)?,
+        l10n: L10n = L10n(.en),
         onImportComplete: @escaping @MainActor (ImportResult) async -> Void
     ) {
         _vm = State(initialValue: ImportExportViewModel(
@@ -53,6 +55,7 @@ public struct ImportExportSheet: View {
             initialTab: initialTab,
             client: client
         ))
+        self.l10n = l10n
         self.onImportComplete = onImportComplete
     }
 
@@ -116,12 +119,13 @@ public struct ImportExportSheet: View {
 
     private var headerBar: some View {
         HStack {
-            Text(vm.activeTab == .export ? "Export Deck" : "Import Cards")
+            Text(vm.activeTab == .export ? l10n.exportAction : l10n.importAction)
                 .font(.system(size: 16, weight: .semibold))
 
             Spacer()
 
-            Button("Close") { dismiss() }
+            Button(l10n.done) { dismiss() }
+                .buttonStyle(LunarGlassButtonStyle())
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, LunarTokens.space5)
@@ -181,7 +185,7 @@ public struct ImportExportSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(LunarTokens.space4)
                     }
-                    .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+                    .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
                 } else {
                     ContentUnavailableView(
                         "Preview Unavailable",
@@ -206,17 +210,17 @@ public struct ImportExportSheet: View {
                     copyExportToPasteboard()
                 } label: {
                     Label(
-                        vm.didCopyExport ? "Copied" : "Copy",
+                        vm.didCopyExport ? (l10n.isItalian ? "Copiato" : "Copied") : (l10n.isItalian ? "Copia" : "Copy"),
                         systemImage: vm.didCopyExport ? "checkmark" : "doc.on.doc"
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(LunarGlassButtonStyle())
                 .disabled(vm.exportResult == nil)
 
-                Button("Save to File") {
+                Button(l10n.save) {
                     isShowingFileExporter = true
                 }
-                .buttonStyle(MonochromeProminentButtonStyle())
+                .buttonStyle(LunarPrimaryButtonStyle())
                 .disabled(vm.exportResult == nil)
             }
         }
@@ -227,111 +231,141 @@ public struct ImportExportSheet: View {
 
     private var importTab: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space4) {
-            VStack(spacing: LunarTokens.space3) {
-                HStack(spacing: LunarTokens.space4) {
-                    HStack(spacing: LunarTokens.space2) {
-                        Text("Target Deck")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        LunarMenuPicker(
-                            selection: $vm.importTarget,
-                            options: [(ImportTargetSelection.newDeck, "New Deck")]
-                                + vm.decks.map { (ImportTargetSelection.existing($0.id), $0.title) }
-                        )
-                    }
-
-                    Spacer()
-
-                    HStack(spacing: LunarTokens.space2) {
-                        Text("Format")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        LunarMenuPicker(
-                            selection: $vm.importFormat,
-                            options: IOFormat.importCases.map { ($0, $0.displayName) }
-                        )
-                    }
-                }
-
-                if case .newDeck = vm.importTarget {
-                    HStack(spacing: LunarTokens.space4) {
-                        TextField(
-                            "",
-                            text: $vm.newDeckTitle,
-                            prompt: Text(vm.importFormat == .apkg ? "Deck title (optional)" : "Deck title")
-                        )
-                        .accessibilityLabel("Deck Title")
-                        .textFieldStyle(.roundedBorder)
-
-                        if vm.importFormat != .apkg {
-                            LunarMenuPicker(
-                                selection: $vm.newDeckCategory,
-                                options: SubjectCategory.allCases.map { ($0, $0.rawValue) }
-                            )
-                        }
-                    }
-                }
-
-                if vm.importFormat != .apkg {
-                    TextField("", text: $vm.targetTopic, prompt: Text("Chapter"))
-                        .accessibilityLabel("Target Chapter")
-                        .textFieldStyle(.roundedBorder)
-                }
-            }
+            importHeaderControls
 
             if vm.importFormat == .apkg {
                 apkgImportBody
             } else {
-                HStack {
-                    Text("Content")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Choose File") {
-                        isShowingFileImporter = true
-                    }
-                    .buttonStyle(.bordered)
-                }
-
-                TextEditor(text: $vm.importContent)
-                    .font(.system(size: 12, design: .monospaced))
-                    .padding(LunarTokens.space2)
-                    .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                importTextEditorBody
             }
 
-            if let error = vm.importError {
-                Text(error)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.red)
-            } else if let result = vm.lastImportResult {
-                Text("Imported \(result.importedCount) cards into \(result.deck.title)")
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(LunarTokens.neutralHighlight)
-            }
-
-            HStack {
-                Spacer()
-                Button {
-                    Task {
-                        if let result = await vm.performImport() {
-                            await onImportComplete(result)
-                        }
-                    }
-                } label: {
-                    if vm.isImporting {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Text("Import")
-                    }
-                }
-                .buttonStyle(MonochromeProminentButtonStyle())
-                .disabled(!vm.canImport || vm.isImporting)
-            }
+            importStatusLine
+            importFooterBar
         }
         .padding(LunarTokens.space5)
+    }
+
+    private var importHeaderControls: some View {
+        VStack(spacing: LunarTokens.space3) {
+            HStack(spacing: LunarTokens.space4) {
+                HStack(spacing: LunarTokens.space2) {
+                    Text("Deck")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    LunarMenuPicker(
+                        selection: $vm.importTarget,
+                        options: [(ImportTargetSelection.newDeck, l10n.newDeck)]
+                            + vm.decks.map { (ImportTargetSelection.existing($0.id), $0.title) }
+                    )
+                }
+
+                Spacer()
+
+                HStack(spacing: LunarTokens.space2) {
+                    Text("Format")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    LunarMenuPicker(
+                        selection: $vm.importFormat,
+                        options: IOFormat.importCases.map { ($0, $0.displayName) }
+                    )
+                }
+            }
+
+            if case .newDeck = vm.importTarget {
+                HStack(spacing: LunarTokens.space4) {
+                    TextField(
+                        "",
+                        text: $vm.newDeckTitle,
+                        prompt: Text(l10n.deckTitleField)
+                    )
+                    .accessibilityLabel("Deck Title")
+                    .textFieldStyle(.roundedBorder)
+
+                    if vm.importFormat != .apkg {
+                        HStack(spacing: LunarTokens.space2) {
+                            TextField(l10n.subjectField, text: $vm.newDeckCategory, prompt: Text("law, math..."))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 140)
+                            Menu {
+                                ForEach(l10n.subjectPresets, id: \.key) { preset in
+                                    Button(preset.label) {
+                                        vm.newDeckCategory = preset.key
+                                    }
+                                }
+                            } label: {
+                                Text(l10n.subjectDisplay(vm.newDeckCategory))
+                                    .font(.system(size: 12))
+                            }
+                            .buttonStyle(LunarGlassButtonStyle(compact: true))
+                        }
+                    }
+                }
+            }
+
+            if vm.importFormat != .apkg {
+                TextField("", text: $vm.targetTopic, prompt: Text(l10n.chapterField))
+                    .accessibilityLabel("Target Chapter")
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+    }
+
+    private var importTextEditorBody: some View {
+        VStack(alignment: .leading, spacing: LunarTokens.space3) {
+            HStack {
+                Text("Content")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(l10n.isItalian ? "Scegli file" : "Choose File") {
+                    isShowingFileImporter = true
+                }
+                .buttonStyle(LunarGlassButtonStyle(compact: true))
+            }
+
+            TextEditor(text: $vm.importContent)
+                .font(.system(size: 12, design: .monospaced))
+                .padding(LunarTokens.space2)
+                .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var importStatusLine: some View {
+        if let error = vm.importError {
+            Text(error)
+                .font(.system(size: 12))
+                .foregroundStyle(.red)
+        } else if let result = vm.lastImportResult {
+            Text("Imported \(result.importedCount) cards into \(result.deck.title)")
+                .font(.system(size: 12, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(LunarTokens.accent(colorScheme))
+        }
+    }
+
+    private var importFooterBar: some View {
+        HStack {
+            Spacer()
+            Button {
+                Task {
+                    if let result = await vm.performImport() {
+                        await onImportComplete(result)
+                    }
+                }
+            } label: {
+                if vm.isImporting {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Text(l10n.importAction)
+                }
+            }
+            .buttonStyle(LunarPrimaryButtonStyle())
+            .disabled(!vm.canImport || vm.isImporting)
+        }
     }
 
     private var apkgImportBody: some View {
@@ -341,10 +375,10 @@ public struct ImportExportSheet: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Choose .apkg File") {
+                Button(l10n.isItalian ? "Scegli file .apkg" : "Choose .apkg File") {
                     isShowingFileImporter = true
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(LunarGlassButtonStyle(compact: true))
             }
 
             VStack(spacing: LunarTokens.space3) {
@@ -363,14 +397,14 @@ public struct ImportExportSheet: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 } else {
-                    Text("No .apkg file selected")
+                    Text(l10n.isItalian ? "Nessun file .apkg selezionato" : "No .apkg file selected")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(LunarTokens.space5)
-            .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+            .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
 
             Toggle("Skip duplicate cards", isOn: $vm.skipDuplicates)
                 .toggleStyle(MonochromeGlassToggleStyle())

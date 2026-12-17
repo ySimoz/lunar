@@ -12,7 +12,7 @@ public struct CardStatsInspector: View {
 
     public init(
         card: Flashcard?,
-        fontFamily: String = "serif",
+        fontFamily: String = "new-york",
         fontSize: String = "base",
         isEditDisabled: Bool = false,
         onEdit: @escaping (Flashcard) -> Void
@@ -57,8 +57,7 @@ public struct CardStatsInspector: View {
     private func header(for card: Flashcard) -> some View {
         VStack(alignment: .leading, spacing: LunarTokens.space2) {
             HStack(spacing: LunarTokens.space2) {
-                CardTypeDot(card.cardType)
-                Text(card.cardType?.displayName ?? "Card")
+                Text(card.cardType.isEmpty ? "Card" : card.cardType)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -67,7 +66,7 @@ public struct CardStatsInspector: View {
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isEditDisabled ? Color.secondary.opacity(0.45) : LunarTokens.neutralHighlight)
+                .foregroundStyle(isEditDisabled ? Color.secondary.opacity(0.45) : LunarTokens.accent(colorScheme))
                 .disabled(isEditDisabled)
             }
 
@@ -103,8 +102,7 @@ public struct CardStatsInspector: View {
             ) {
                 InspectorStatTile(
                     label: "Stage",
-                    value: card.masteryStage.label,
-                    dotColor: LunarTokens.masteryDotColor(card.masteryStage, scheme: colorScheme)
+                    value: card.masteryStage.label(in: L10n(.system))
                 )
                 InspectorStatTile(label: "Interval", value: card.formattedInterval)
                 InspectorStatTile(label: "Repetitions", value: "\(card.repetition)")

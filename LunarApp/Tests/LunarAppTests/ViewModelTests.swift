@@ -139,6 +139,10 @@ private actor MockCoreClient: CoreClientProtocol {
         }
         return moved
     }
+
+    func listConceptMaps() async throws -> [ConceptMap] { [] }
+    func saveConceptMap(_ map: ConceptMap) async throws -> ConceptMap { map }
+    func deleteConceptMap(id: String) async throws {}
 }
 
 @Suite("ViewModel Filtering, Grouping & Reordering")
@@ -149,7 +153,7 @@ struct ViewModelTests {
             id: "deck-1",
             title: "Real Analysis",
             description: "Limits and sequences",
-            category: .realAnalysis,
+            category: "Real Analysis",
             difficulty: .hard,
             cardCount: 3,
             dueCount: 2,
@@ -159,7 +163,7 @@ struct ViewModelTests {
             id: "deck-2",
             title: "Topology",
             description: "Compactness",
-            category: .topology,
+            category: "Topology",
             difficulty: .master,
             cardCount: 1,
             dueCount: 0,
@@ -172,7 +176,7 @@ struct ViewModelTests {
                 deckId: "deck-1",
                 topic: "Sequences",
                 order: 0,
-                cardType: .theorem,
+                cardType: "theorem",
                 front: "Bolzano-Weierstrass Theorem",
                 back: "Bounded sequence has convergent subsequence",
                 difficulty: .hard,
@@ -188,7 +192,7 @@ struct ViewModelTests {
                 deckId: "deck-1",
                 topic: "Limits",
                 order: 1,
-                cardType: .definition,
+                cardType: "definition",
                 front: "Epsilon-Delta Limit",
                 back: "For all epsilon > 0...",
                 difficulty: .medium,
@@ -203,7 +207,7 @@ struct ViewModelTests {
                 deckId: "deck-1",
                 topic: "",
                 order: 2,
-                cardType: .example,
+                cardType: "example",
                 front: "Counterexample to uniform continuity",
                 back: "f(x) = x^2 on R",
                 difficulty: .easy,
@@ -219,7 +223,7 @@ struct ViewModelTests {
                 deckId: "deck-2",
                 topic: "Compactness",
                 order: 0,
-                cardType: .theorem,
+                cardType: "theorem",
                 front: "Heine-Borel",
                 back: "Closed and bounded",
                 difficulty: .master,
@@ -270,7 +274,7 @@ struct ViewModelTests {
         #expect(vm.selection == .today)
     }
 
-    @Test("DeckDetailViewModel filters by CardType, Difficulty, dueOnly, and groups chapters in deck order")
+    @Test("DeckDetailViewModel filters by Chapter, Difficulty, dueOnly, and groups chapters in deck order")
     func deckDetailFilteringAndGrouping() {
         let (decks, cards) = sampleData()
         let deck1 = decks[0]
@@ -284,11 +288,11 @@ struct ViewModelTests {
         #expect(groups[1].cards.map(\.id) == ["c1"])
         #expect(groups[2].cards.map(\.id) == ["c3"])
 
-        vm.filterType = .theorem
+        vm.filterChapter = "Sequences"
         #expect(vm.filteredCards.map(\.id) == ["c1"])
         #expect(!vm.canReorderCards)
 
-        vm.filterType = nil
+        vm.filterChapter = nil
         vm.filterDifficulty = .easy
         #expect(vm.filteredCards.map(\.id) == ["c3"])
 
@@ -305,9 +309,9 @@ struct ViewModelTests {
     func deckDetailReorderAndMultiSelect() async {
         let deck = Deck(id: "deck-1", title: "Algebra", chapters: ["Groups", "Rings"])
         let cards = [
-            Flashcard(id: "g1", deckId: "deck-1", topic: "Groups", order: 0, cardType: .definition, front: "G1", back: "B1"),
-            Flashcard(id: "r1", deckId: "deck-1", topic: "Rings", order: 1, cardType: .definition, front: "R1", back: "B2"),
-            Flashcard(id: "g2", deckId: "deck-1", topic: "Groups", order: 2, cardType: .theorem, front: "G2", back: "B3")
+            Flashcard(id: "g1", deckId: "deck-1", topic: "Groups", order: 0, cardType: "definition", front: "G1", back: "B1"),
+            Flashcard(id: "r1", deckId: "deck-1", topic: "Rings", order: 1, cardType: "definition", front: "R1", back: "B2"),
+            Flashcard(id: "g2", deckId: "deck-1", topic: "Groups", order: 2, cardType: "theorem", front: "G2", back: "B3")
         ]
 
         let mock = MockCoreClient(decks: [deck], cards: cards)
@@ -404,7 +408,7 @@ struct ViewModelTests {
         vm.selectedCardID = "c1"
         vm.toggleMultiSelect()
         vm.toggleCardSelection("c2")
-        vm.filterType = .theorem
+        vm.filterChapter = "Limits"
         vm.dueOnly = true
 
         vm.sync(deck: deck2, cards: deck2Cards)
@@ -414,7 +418,7 @@ struct ViewModelTests {
         #expect(vm.selectedCardID == nil)
         #expect(!vm.isMultiSelectMode)
         #expect(vm.selectedCardIDs.isEmpty)
-        #expect(vm.filterType == nil)
+        #expect(vm.filterChapter == nil)
         #expect(!vm.dueOnly)
         #expect(vm.isChapterExpanded("Compactness"))
     }

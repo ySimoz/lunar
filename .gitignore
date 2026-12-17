@@ -4,7 +4,8 @@ build/
 LunarApp/.build/
 LunarApp/.swiftpm/
 DerivedData/
-core/lunar-core
+rust-core/target/
+design/
 scripts/*.icns
 
 # Local databases, logs, and environment files

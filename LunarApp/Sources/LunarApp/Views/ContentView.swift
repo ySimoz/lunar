@@ -1,29 +1,34 @@
-import AppKit
 import SwiftUI
 
-/// Root `NavigationSplitView` shell hosting the sidebar, deck library, deck detail,
-/// workspace views, and full-window distraction-free study focus overlay.
+/// Root `NavigationSplitView` shell with embedded Rust backend, borderless Liquid Glass toolbar,
+/// optional plugins routing, and distraction-free study focus stage.
 public struct ContentView: View {
-    @Bindable var processManager: CoreProcessManager
+    public let coreClient: (any CoreClientProtocol)?
+    public let startupError: String?
     @Bindable var libraryVM: LibraryViewModel
     @Bindable var pomodoroVM: PomodoroViewModel
     @Bindable var grapherVM: GrapherViewModel
+    public let onRetryOpenCore: () -> Void
 
     @State private var isCreatingDeck = false
     @State private var editingDeck: Deck?
     @State private var activeStudyRequest: StudyLaunchRequest?
-    @State private var showDelayedStartingIndicator = false
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
-        processManager: CoreProcessManager,
+        coreClient: (any CoreClientProtocol)?,
+        startupError: String? = nil,
         libraryVM: LibraryViewModel,
         pomodoroVM: PomodoroViewModel,
-        grapherVM: GrapherViewModel = GrapherViewModel()
+        grapherVM: GrapherViewModel = GrapherViewModel(),
+        onRetryOpenCore: @escaping () -> Void = {}
     ) {
-        self.processManager = processManager
+        self.coreClient = coreClient
+        self.startupError = startupError
         self.libraryVM = libraryVM
         self.pomodoroVM = pomodoroVM
         self.grapherVM = grapherVM
+        self.onRetryOpenCore = onRetryOpenCore
     }
 
     public var body: some View {
@@ -32,9 +37,9 @@ public struct ContentView: View {
                 StudySessionView(
                     request: request,
                     preferences: libraryVM.preferences,
-                    client: processManager.client,
+                    client: coreClient,
                     onClose: {
-                        withAnimation(LunarTokens.revealAnimation) {
+                        withAnimation(LunarTokens.crossfadeAnimation) {
                             activeStudyRequest = nil
                         }
                     },
@@ -44,17 +49,17 @@ public struct ContentView: View {
                 )
                 .id(request.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 .zIndex(1)
             } else {
                 mainWorkspaceShell
                     .transition(.opacity)
             }
         }
-        .animation(LunarTokens.revealAnimation, value: activeStudyRequest != nil)
+        .animation(LunarTokens.crossfadeAnimation, value: activeStudyRequest != nil)
         .lunarWindowVibrancy()
         .sheet(isPresented: $isCreatingDeck) {
-            DeckEditorSheet { title, description, category, difficulty, chapters in
+            DeckEditorSheet(l10n: libraryVM.l10n) { title, description, category, difficulty, chapters in
                 Task {
                     if let created = await libraryVM.createDeck(
                         title: title,
@@ -69,7 +74,7 @@ public struct ContentView: View {
             }
         }
         .sheet(item: $editingDeck) { deck in
-            DeckEditorSheet(existingDeck: deck) { title, description, category, difficulty, chapters in
+            DeckEditorSheet(existingDeck: deck, l10n: libraryVM.l10n) { title, description, category, difficulty, chapters in
                 var updated = deck
                 updated.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 updated.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,7 +91,8 @@ public struct ContentView: View {
                 decks: libraryVM.decks,
                 initialDeckId: libraryVM.requestedImportExportDeckId ?? activeDeckIdForImportExport,
                 initialTab: tab,
-                client: processManager.client
+                client: coreClient,
+                l10n: libraryVM.l10n
             ) { result in
                 await libraryVM.loadAll()
                 libraryVM.selection = .deck(result.deck.id)
@@ -100,62 +106,43 @@ public struct ContentView: View {
     }
 
     private var mainWorkspaceShell: some View {
-        NavigationSplitView {
+        let p = LunarPalette(for: colorScheme)
+        let l10n = libraryVM.l10n
+
+        return NavigationSplitView {
             SidebarView(libraryVM: libraryVM)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 290)
+                .navigationSplitViewColumnWidth(min: 224, ideal: 248, max: 288)
         } detail: {
             detailContent
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if pomodoroVM.isRunning && libraryVM.selection != .tools {
+                if pomodoroVM.isRunning && libraryVM.selection != .focusTimer {
                     Button {
-                        libraryVM.selection = .tools
+                        libraryVM.selection = .focusTimer
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             Image(systemName: "timer")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: 11.5, weight: .medium))
                             Text(pomodoroVM.formattedTime)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
                         }
-                        .foregroundStyle(LunarTokens.neutralHighlight)
-                        .padding(.horizontal, LunarTokens.space2)
-                        .padding(.vertical, 3)
-                        .background(
-                            Color.primary.opacity(0.08),
-                            in: Capsule(style: .continuous)
-                        )
-                        .overlay {
-                            Capsule(style: .continuous)
-                                .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-                        }
+                        .foregroundStyle(p.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(p.raised.opacity(0.85), in: Capsule(style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("Open Focus Timer")
+                    .help(l10n.navFocusTimer)
                 }
             }
         }
-        .reportWindowFrame { rect in
-            libraryVM.dragCoordinator.workspaceBounds = rect
-        }
-        .overlay(alignment: .topLeading) {
-            if let draggedCard = libraryVM.dragCoordinator.draggingCard {
-                dragPreviewPill(for: draggedCard)
-                    .position(libraryVM.dragCoordinator.dragLocation)
-                    .allowsHitTesting(false)
-            } else if let draggedDeck = libraryVM.deckDragCoordinator.draggingDeck {
-                deckDragPreviewCard(for: draggedDeck)
-                    .position(libraryVM.deckDragCoordinator.dragLocation)
-                    .allowsHitTesting(false)
-            }
-        }
-        .tint(LunarTokens.neutralHighlight)
+        .tint(p.accent)
         .background {
-            // Command-N shortcut for creating a deck
             Button("") {
-                if processManager.state.isConnected {
+                if coreClient != nil {
                     isCreatingDeck = true
                 }
             }
@@ -165,71 +152,9 @@ public struct ContentView: View {
     }
 
     private func startStudy(_ request: StudyLaunchRequest) {
-        withAnimation(LunarTokens.revealAnimation) {
+        withAnimation(LunarTokens.crossfadeAnimation) {
             activeStudyRequest = request
         }
-    }
-
-    @ViewBuilder
-    private func dragPreviewPill(for card: Flashcard) -> some View {
-        let targetHint: String? = if let deckId = libraryVM.dragCoordinator.hoveredDeckId,
-                                     let deck = libraryVM.deck(for: deckId) {
-            "Move to \(deck.title)"
-        } else if let chapter = libraryVM.dragCoordinator.hoveredChapter {
-            "Move to \(chapter)"
-        } else {
-            nil
-        }
-
-        HStack(spacing: LunarTokens.space2) {
-            CardTypeDot(card.cardType)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(MathPlainText.format(card.front))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if let targetHint {
-                    Text(targetHint)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(LunarTokens.neutralHighlight)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .padding(.horizontal, LunarTokens.space3)
-        .padding(.vertical, LunarTokens.space2)
-        .frame(maxWidth: 280, alignment: .leading)
-        .lunarGlassCard(cornerRadius: LunarTokens.controlRadius, isSelected: true)
-        .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
-    }
-
-    @ViewBuilder
-    private func deckDragPreviewCard(for deck: Deck) -> some View {
-        VStack(alignment: .leading, spacing: LunarTokens.space2) {
-            HStack {
-                Text(deck.category.rawValue)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(deck.difficulty.displayName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-
-            Text(deck.title)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            Text("\(deck.cardCount) cards")
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .padding(LunarTokens.space4)
-        .frame(width: 260, alignment: .leading)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius, isSelected: true)
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
     }
 
     private var activeDeckIdForImportExport: String? {
@@ -241,44 +166,21 @@ public struct ContentView: View {
 
     @ViewBuilder
     private var detailContent: some View {
-        switch processManager.state {
-        case .idle, .starting:
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay {
-                    if showDelayedStartingIndicator {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-                .task(id: processManager.state) {
-                    showDelayedStartingIndicator = false
-                    try? await Task.sleep(for: .seconds(1.5))
-                    if !Task.isCancelled {
-                        showDelayedStartingIndicator = true
-                    }
-                }
-
-        case .failed(let message):
+        if let startupError {
             ContentUnavailableView {
-                Label("Core Unavailable", systemImage: "exclamationmark.triangle")
+                Label("Lunar Core Unavailable", systemImage: "exclamationmark.triangle")
             } description: {
-                Text(message)
+                Text(startupError)
             } actions: {
-                HStack(spacing: LunarTokens.space3) {
-                    Button("Retry") {
-                        Task { await reconnect() }
-                    }
-                    .buttonStyle(MonochromeProminentButtonStyle())
-
-                    Button("Locate Binary") {
-                        chooseBinaryAndStart()
-                    }
-                }
+                Button(libraryVM.l10n.retry, action: onRetryOpenCore)
+                    .buttonStyle(LunarPrimaryButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-        case .connected:
+        } else if coreClient == nil {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
             activeDestinationView
                 .lunarSuppressTopScrollEdge()
         }
@@ -290,6 +192,7 @@ public struct ContentView: View {
         case .today:
             DeckLibraryView(
                 libraryVM: libraryVM,
+                onNewDeck: { isCreatingDeck = true },
                 onStartStudy: { startStudy($0) }
             )
 
@@ -306,50 +209,32 @@ public struct ContentView: View {
                 DeckDetailView(
                     deck: deck,
                     libraryVM: libraryVM,
-                    client: processManager.client,
+                    client: coreClient,
                     onEditDeck: { editingDeck = $0 },
                     onStartStudy: { startStudy($0) }
                 )
             } else {
                 ContentUnavailableView(
-                    "Deck Not Found",
-                    systemImage: "folder",
-                    description: Text("Select a deck from the sidebar.")
+                    libraryVM.l10n.noDecksYet,
+                    systemImage: "book.closed"
                 )
             }
 
-        case .gauntlet:
-            GauntletSetupView(libraryVM: libraryVM) { request in
-                startStudy(request)
-            }
-
         case .analytics:
-            AnalyticsView(libraryVM: libraryVM, client: processManager.client)
+            AnalyticsView(libraryVM: libraryVM, client: coreClient)
 
-        case .tools:
-            ToolsView(
-                pomodoroVM: pomodoroVM,
-                grapherVM: grapherVM
-            )
-        }
-    }
+        case .focusTimer:
+            PomodoroView(pomodoroVM: pomodoroVM, l10n: libraryVM.l10n)
 
-    private func reconnect(binaryURL: URL? = nil) async {
-        do {
-            let client = try await processManager.start(customBinaryURL: binaryURL)
-            libraryVM.configure(client: client)
-            await libraryVM.loadAll()
-        } catch {}
-    }
+        case .plugins:
+            PluginsWorkspaceView(libraryVM: libraryVM)
 
-    private func chooseBinaryAndStart() {
-        let panel = NSOpenPanel()
-        panel.title = "Select lunar-core Binary"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            Task { await reconnect(binaryURL: url) }
+        case .plugin(let pluginID):
+            if pluginID == LunarPluginID.grapher.rawValue {
+                GrapherView(grapherVM: grapherVM)
+            } else {
+                PluginsWorkspaceView(libraryVM: libraryVM)
+            }
         }
     }
 }

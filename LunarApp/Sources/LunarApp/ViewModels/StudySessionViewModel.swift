@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Coordinates a distraction-free study session: step-by-step layer reveals,
-/// SM-2 prediction & review submission, tail-only shuffle, audio cues, and crash recovery.
+/// Coordinates a distraction-free SM-2 study session: progressive hint layers,
+/// SM-2 prediction & review submission, tail-only shuffle, undo, audio & trackpad haptics, and crash recovery.
 @Observable
 @MainActor
 public final class StudySessionViewModel {
@@ -11,7 +11,6 @@ public final class StudySessionViewModel {
     public let deckTitles: [String]
     public let mode: StudyMode
     public let preferences: UserPreferences
-    public let startingLives: Int?
 
     public let sessionId: String
     public let startedAt: String
@@ -25,13 +24,10 @@ public final class StudySessionViewModel {
     public private(set) var reviewedCardIDs: Set<String> = []
     public private(set) var correctCount: Int = 0
     public private(set) var incorrectCount: Int = 0
-    public private(set) var livesLeft: Int?
-    public private(set) var currentStreak: Int = 0
-    public private(set) var bestStreak: Int = 0
-    public private(set) var isOutOfLives: Bool = false
 
     public var isShuffled: Bool = false
     public var soundEnabled: Bool
+    public var hapticsEnabled: Bool
     public var showTimer: Bool = true
     public var elapsedSeconds: Int = 0
 
@@ -51,19 +47,13 @@ public final class StudySessionViewModel {
         let reviewedCardIDs: Set<String>
         let correctCount: Int
         let incorrectCount: Int
-        let livesLeft: Int?
-        let currentStreak: Int
-        let bestStreak: Int
-        let isOutOfLives: Bool
         let isCompleted: Bool
-        let isGauntletRating: Bool
     }
 
     public init(
         deck: Deck,
         cards: [Flashcard],
         mode: StudyMode = .standard,
-        startingLives: Int? = nil,
         deckIds: [String]? = nil,
         deckTitles: [String]? = nil,
         preferences: UserPreferences = UserPreferences(),
@@ -75,6 +65,7 @@ public final class StudySessionViewModel {
         self.mode = mode
         self.preferences = preferences
         self.soundEnabled = preferences.soundEnabled
+        self.hapticsEnabled = preferences.hapticsEnabled
         self.client = client
         self.audioPlayer = audioPlayer
 
@@ -85,8 +76,6 @@ public final class StudySessionViewModel {
                 : restored.startedAt
             self.deckIds = restored.deckIds.isEmpty ? [deck.id] : restored.deckIds
             self.deckTitles = deckTitles ?? [deck.title]
-            self.startingLives = restored.livesLeft ?? startingLives
-            self.livesLeft = restored.livesLeft ?? startingLives
 
             let byID = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
             let restoredQueue = restored.cardIds.compactMap { byID[$0] }
@@ -102,8 +91,6 @@ public final class StudySessionViewModel {
             self.startedAt = ISO8601DateFormatter().string(from: Date())
             self.deckIds = deckIds ?? [deck.id]
             self.deckTitles = deckTitles ?? [deck.title]
-            self.startingLives = (mode == .survival || mode == .mixed) ? startingLives : nil
-            self.livesLeft = (mode == .survival || mode == .mixed) ? startingLives : nil
             self.originalQueue = cards
             self.queue = cards
             self.currentIndex = 0
@@ -115,24 +102,13 @@ public final class StudySessionViewModel {
         self.cardDisplayedAt = Date()
     }
 
-    // MARK: - Computed Properties
-
-    public var isGauntletMode: Bool {
-        mode == .mixed || mode == .survival
-    }
-
     public var currentCard: Flashcard? {
         guard currentIndex >= 0 && currentIndex < queue.count else { return nil }
         return queue[currentIndex]
     }
 
-    public var totalCards: Int {
-        queue.count
-    }
-
-    public var reviewedCount: Int {
-        reviewedCardIDs.count
-    }
+    public var totalCards: Int { queue.count }
+    public var reviewedCount: Int { reviewedCardIDs.count }
 
     public var progressFraction: Double {
         guard !queue.isEmpty else { return 0 }
@@ -152,16 +128,12 @@ public final class StudySessionViewModel {
     }
 
     public var formattedElapsedTime: String {
-        let minutes = elapsedSeconds / 60
-        let seconds = elapsedSeconds % 60
-        return String(format: "%02d:%02d", minutes, seconds)
+        String(format: "%02d:%02d", elapsedSeconds / 60, elapsedSeconds % 60)
     }
 
     public var canUndo: Bool {
         !undoStack.isEmpty && !isSubmitting
     }
-
-    // MARK: - Lifecycle & Timer
 
     public func startSession() async {
         guard !queue.isEmpty else {
@@ -178,34 +150,26 @@ public final class StudySessionViewModel {
         elapsedSeconds += 1
     }
 
-    // MARK: - Reveal Flow
-
-    /// Reveals the next layer step if remaining, or flips to show the answer.
     public func revealNextStepOrAnswer() {
         guard let card = currentCard, !isAnswerRevealed else { return }
         if revealedLayersCount < card.layers.count {
             revealedLayersCount += 1
             audioPlayer.play(.step, enabled: soundEnabled)
+            LunarHaptics.performSelection(enabled: hapticsEnabled)
         } else {
             revealAnswer()
         }
     }
 
-    /// Skips remaining layers and reveals the answer immediately.
     public func revealAnswer() {
         guard let card = currentCard, !isAnswerRevealed else { return }
         revealedLayersCount = card.layers.count
         isAnswerRevealed = true
         audioPlayer.play(.flip, enabled: soundEnabled)
+        LunarHaptics.performSelection(enabled: hapticsEnabled)
     }
 
-    // MARK: - Rating & Completion
-
     public func submitRating(_ rating: Int) async {
-        guard !isGauntletMode else {
-            await submitGauntletAnswer(knewIt: rating >= 2)
-            return
-        }
         guard let card = currentCard, isAnswerRevealed, !isSubmitting else { return }
         guard (1...4).contains(rating) else { return }
 
@@ -213,7 +177,7 @@ public final class StudySessionViewModel {
         defer { isSubmitting = false }
 
         let durationMs = max(0, Int64(Date().timeIntervalSince(cardDisplayedAt) * 1000.0))
-        let snapshot = captureUndoSnapshot(card: card, isGauntletRating: false)
+        let snapshot = captureUndoSnapshot(card: card)
 
         do {
             if let client {
@@ -223,6 +187,7 @@ public final class StudySessionViewModel {
 
             undoStack.append(snapshot)
             reviewedCardIDs.insert(card.id)
+            LunarHaptics.performCommit(enabled: hapticsEnabled)
             if rating >= 2 {
                 correctCount += 1
                 audioPlayer.play(.correct, enabled: soundEnabled)
@@ -245,46 +210,6 @@ public final class StudySessionViewModel {
         }
     }
 
-    /// Binary Gauntlet evaluation (`Missed` vs `Knew It`). Never mutates SM-2 scheduling.
-    public func submitGauntletAnswer(knewIt: Bool) async {
-        guard isGauntletMode, let card = currentCard, isAnswerRevealed, !isSubmitting else { return }
-
-        isSubmitting = true
-        defer { isSubmitting = false }
-
-        undoStack.append(captureUndoSnapshot(card: card, isGauntletRating: true))
-        reviewedCardIDs.insert(card.id)
-        if knewIt {
-            correctCount += 1
-            currentStreak += 1
-            bestStreak = max(bestStreak, currentStreak)
-            audioPlayer.play(.correct, enabled: soundEnabled)
-        } else {
-            incorrectCount += 1
-            currentStreak = 0
-            if let currentLives = livesLeft {
-                livesLeft = max(0, currentLives - 1)
-            }
-            audioPlayer.play(.wrong, enabled: soundEnabled)
-        }
-
-        if let remaining = livesLeft, remaining == 0 {
-            isOutOfLives = true
-            await completeSession()
-            return
-        }
-
-        if currentIndex + 1 < queue.count {
-            currentIndex += 1
-            resetCardRevealState()
-            await persistActiveSession()
-        } else {
-            await completeSession()
-        }
-    }
-
-    /// Reverts the most recent rating in this session (including from completion or game-over),
-    /// restores backend SM-2 state for standard sessions, and returns to the unrevealed card.
     public func undoLastRating() async {
         guard !isSubmitting, let snapshot = undoStack.last else { return }
 
@@ -292,7 +217,7 @@ public final class StudySessionViewModel {
         defer { isSubmitting = false }
 
         do {
-            if !snapshot.isGauntletRating, let client {
+            if let client {
                 let restored = try await client.undoReview(cardID: snapshot.card.id)
                 replaceCardInQueues(restored)
             } else {
@@ -304,12 +229,9 @@ public final class StudySessionViewModel {
             reviewedCardIDs = snapshot.reviewedCardIDs
             correctCount = snapshot.correctCount
             incorrectCount = snapshot.incorrectCount
-            livesLeft = snapshot.livesLeft
-            currentStreak = snapshot.currentStreak
-            bestStreak = snapshot.bestStreak
-            isOutOfLives = snapshot.isOutOfLives
             isCompleted = snapshot.isCompleted
 
+            LunarHaptics.performSelection(enabled: hapticsEnabled)
             resetCardRevealState()
             await loadPredictionsForCurrentCard()
             await persistActiveSession()
@@ -319,8 +241,6 @@ public final class StudySessionViewModel {
         }
     }
 
-    // MARK: - Navigation & Tail-Only Shuffle
-
     public func jumpToCard(at index: Int) async {
         guard index >= 0 && index < queue.count, !isCompleted else { return }
         currentIndex = index
@@ -329,8 +249,6 @@ public final class StudySessionViewModel {
         await persistActiveSession()
     }
 
-    /// Toggles Fisher-Yates shuffle on `queue[currentIndex...]` only, preserving `queue[..<currentIndex]`.
-    /// Toggling off restores the remaining tail cards to their `originalQueue` order.
     public func toggleShuffle() async {
         guard !isCompleted, currentIndex < queue.count else { return }
         let head = Array(queue.prefix(currentIndex))
@@ -341,9 +259,7 @@ public final class StudySessionViewModel {
             if tail.count > 1 {
                 for i in stride(from: tail.count - 1, through: 1, by: -1) {
                     let j = Int.random(in: 0...i)
-                    if i != j {
-                        tail.swapAt(i, j)
-                    }
+                    if i != j { tail.swapAt(i, j) }
                 }
             }
             queue = head + tail
@@ -365,10 +281,6 @@ public final class StudySessionViewModel {
         reviewedCardIDs = []
         correctCount = 0
         incorrectCount = 0
-        livesLeft = startingLives
-        currentStreak = 0
-        bestStreak = 0
-        isOutOfLives = false
         elapsedSeconds = 0
         isShuffled = false
         isCompleted = false
@@ -380,40 +292,27 @@ public final class StudySessionViewModel {
         await persistActiveSession()
     }
 
-    // MARK: - Interruption Actions
-
-    /// Saves a partial `StudySessionRecord` (when `reviewedCount > 0`), clears active recovery state,
-    /// and transitions to the completion summary.
     public func finishEarly() async {
         await completeSession()
     }
 
-    /// Persists the current `ActiveSessionState` so the user can resume later from the library.
     public func pauseAndSaveForLater() async {
         await persistActiveSession()
     }
 
-    /// Clears `ActiveSessionState` without saving a completed session record.
     public func discardSession() async {
         guard let client else { return }
         try? await client.clearActiveSession()
     }
 
-    // MARK: - Private Helpers
-
-    private func captureUndoSnapshot(card: Flashcard, isGauntletRating: Bool) -> UndoSnapshot {
+    private func captureUndoSnapshot(card: Flashcard) -> UndoSnapshot {
         UndoSnapshot(
             card: card,
             currentIndex: currentIndex,
             reviewedCardIDs: reviewedCardIDs,
             correctCount: correctCount,
             incorrectCount: incorrectCount,
-            livesLeft: livesLeft,
-            currentStreak: currentStreak,
-            bestStreak: bestStreak,
-            isOutOfLives: isOutOfLives,
-            isCompleted: isCompleted,
-            isGauntletRating: isGauntletRating
+            isCompleted: isCompleted
         )
     }
 
@@ -437,7 +336,7 @@ public final class StudySessionViewModel {
     }
 
     private func loadPredictionsForCurrentCard() async {
-        guard !isGauntletMode, let card = currentCard, let client else {
+        guard let card = currentCard, let client else {
             predictions = [:]
             return
         }
@@ -467,7 +366,6 @@ public final class StudySessionViewModel {
             reviewedCardIds: Array(reviewedCardIDs),
             correctCount: correctCount,
             incorrectCount: incorrectCount,
-            livesLeft: livesLeft,
             startedAt: startedAt
         )
         _ = try? await client.saveActiveSession(snapshot)
@@ -487,7 +385,6 @@ public final class StudySessionViewModel {
                 cardsReviewed: reviewedCount,
                 correctCount: correctCount,
                 incorrectCount: incorrectCount,
-                livesLeft: livesLeft,
                 durationSeconds: elapsedSeconds
             )
             _ = try? await client.createSession(record)

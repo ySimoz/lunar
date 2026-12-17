@@ -267,7 +267,7 @@ private struct SymbolTemplateCell: View {
                     .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
             }
         }
-        .buttonStyle(QuietPressButtonStyle())
+        .buttonStyle(LunarGhostButtonStyle())
         .onHover { isHovered = $0 }
         .help(item.latex)
     }

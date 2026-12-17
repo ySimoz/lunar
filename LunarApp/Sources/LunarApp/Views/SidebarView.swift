@@ -1,11 +1,11 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Left translucent navigation sidebar (`NavigationSplitView` column).
-/// Uses a pinned non-scrolling brand header and a full-bleed neutral glass backdrop
-/// so content never scrolls behind window controls or exposes an unbacked titlebar strip.
+/// Borderless native macOS translucent sidebar with native `.onDrop` card-to-deck transfer.
 public struct SidebarView: View {
     @Bindable var libraryVM: LibraryViewModel
     @State private var isDecksExpanded = true
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(libraryVM: LibraryViewModel) {
         self.libraryVM = libraryVM
@@ -16,107 +16,106 @@ public struct SidebarView: View {
     }
 
     public var body: some View {
+        let p = LunarPalette(for: colorScheme)
+        let l10n = libraryVM.l10n
+
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: LunarTokens.space2) {
-                LunarFolioIcon(size: 20, color: .primary)
+                LunarFolioIcon(size: 19, color: p.textPrimary)
                 Text("Lunar")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(p.textPrimary)
                 Spacer()
             }
             .padding(.horizontal, LunarTokens.space4)
             .padding(.top, LunarTokens.space2)
-            .padding(.bottom, LunarTokens.space3)
+            .padding(.bottom, LunarTokens.space4)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 2) {
-                    sectionHeader("Study", topPadding: LunarTokens.space1)
+                    sectionHeader(l10n.sectionStudy, palette: p, topPadding: LunarTokens.space1)
 
                     SidebarNavRow(
-                        title: "Today",
+                        title: l10n.navToday,
                         systemImage: "sun.max",
                         count: libraryVM.totalDue,
-                        accentCount: libraryVM.totalDue > 0,
                         isSelected: activeSelection == .today
                     ) {
-                        libraryVM.selection = .today
+                        select(.today)
                     }
 
                     SidebarNavRow(
-                        title: "Gauntlet",
-                        systemImage: "bolt.shield",
+                        title: l10n.navAnalytics,
+                        systemImage: "chart.bar",
                         count: 0,
-                        accentCount: false,
-                        isSelected: activeSelection == .gauntlet
+                        isSelected: activeSelection == .analytics
                     ) {
-                        libraryVM.selection = .gauntlet
+                        select(.analytics)
                     }
 
-                    decksSectionHeader
+                    decksSectionHeader(l10n: l10n, palette: p)
 
                     SidebarNavRow(
-                        title: "Library",
+                        title: l10n.navAllDecks,
                         systemImage: "square.grid.2x2",
                         count: libraryVM.decks.count,
-                        accentCount: false,
                         isSelected: activeSelection == .library
                     ) {
-                        libraryVM.selection = .library
+                        select(.library)
                     }
 
                     if isDecksExpanded {
                         if libraryVM.decks.isEmpty {
-                            Text("No decks yet")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
+                            Text(l10n.noDecksYet)
+                                .font(.system(size: 12))
+                                .foregroundStyle(p.textMuted)
                                 .padding(.horizontal, LunarTokens.space3)
                                 .padding(.vertical, LunarTokens.space2)
                         } else {
                             ForEach(libraryVM.decks) { deck in
-                                let isDropTarget = libraryVM.dragCoordinator.hoveredDeckId == deck.id
-                                SidebarNavRow(
-                                    title: deck.title,
-                                    systemImage: "folder",
-                                    count: deck.dueCount,
-                                    accentCount: deck.dueCount > 0,
-                                    isSelected: activeSelection == .deck(deck.id)
-                                ) {
-                                    libraryVM.selection = .deck(deck.id)
-                                }
-                                .reportWindowFrame { rect in
-                                    libraryVM.dragCoordinator.sidebarDeckFrames[deck.id] = rect
-                                }
-                                .overlay {
-                                    if isDropTarget {
-                                        RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                                            .strokeBorder(LunarTokens.neutralHighlight, lineWidth: 1.5)
-                                            .allowsHitTesting(false)
+                                SidebarDeckDropRow(
+                                    deck: deck,
+                                    isSelected: activeSelection == .deck(deck.id),
+                                    onSelect: { select(.deck(deck.id)) },
+                                    onDropCardId: { cardId in
+                                        Task {
+                                            await libraryVM.transferCard(cardId: cardId, toDeckId: deck.id)
+                                        }
                                     }
-                                }
+                                )
                             }
                         }
                     }
 
-                    sectionHeader("Tools", topPadding: LunarTokens.space5)
+                    sectionHeader(l10n.sectionWorkspace, palette: p, topPadding: LunarTokens.space5)
 
                     SidebarNavRow(
-                        title: "Analytics",
-                        systemImage: "chart.line.uptrend.xyaxis",
+                        title: l10n.navFocusTimer,
+                        systemImage: "timer",
                         count: 0,
-                        accentCount: false,
-                        isSelected: activeSelection == .analytics
+                        isSelected: activeSelection == .focusTimer
                     ) {
-                        libraryVM.selection = .analytics
+                        select(.focusTimer)
+                    }
+
+                    if libraryVM.isPluginEnabled(LunarPluginID.grapher.rawValue) {
+                        SidebarNavRow(
+                            title: l10n.pluginGrapherTitle,
+                            systemImage: LunarPluginID.grapher.symbolName,
+                            count: 0,
+                            isSelected: activeSelection == .plugin(LunarPluginID.grapher.rawValue)
+                        ) {
+                            select(.plugin(LunarPluginID.grapher.rawValue))
+                        }
                     }
 
                     SidebarNavRow(
-                        title: "Tools",
-                        systemImage: "wrench.and.screwdriver",
+                        title: l10n.navPlugins,
+                        systemImage: "puzzlepiece.extension",
                         count: 0,
-                        accentCount: false,
-                        isSelected: activeSelection == .tools
+                        isSelected: activeSelection == .plugins
                     ) {
-                        libraryVM.selection = .tools
+                        select(.plugins)
                     }
                 }
                 .padding(.horizontal, LunarTokens.space2)
@@ -129,45 +128,88 @@ public struct SidebarView: View {
         .background {
             ZStack {
                 Rectangle().fill(.regularMaterial)
-                Rectangle().fill(Color(nsColor: .windowBackgroundColor).opacity(0.76))
+                Rectangle().fill(p.surface.opacity(0.82))
             }
             .ignoresSafeArea(.all)
         }
     }
 
-    private func sectionHeader(_ title: String, topPadding: CGFloat) -> some View {
+    private func select(_ dest: SidebarDestination) {
+        LunarHaptics.performSelection(enabled: libraryVM.preferences.hapticsEnabled)
+        libraryVM.selection = dest
+    }
+
+    private func sectionHeader(_ title: String, palette p: LunarPalette, topPadding: CGFloat) -> some View {
         Text(title)
             .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(p.textMuted)
             .padding(.horizontal, LunarTokens.space3)
             .padding(.top, topPadding)
             .padding(.bottom, LunarTokens.space1)
     }
 
-    private var decksSectionHeader: some View {
+    private func decksSectionHeader(l10n: L10n, palette p: LunarPalette) -> some View {
         Button {
             withAnimation(LunarTokens.hoverAnimation) {
                 isDecksExpanded.toggle()
             }
         } label: {
-            HStack(spacing: LunarTokens.space2) {
-                Text("Decks")
+            HStack(spacing: 4) {
+                Text(l10n.sectionLibrary)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
+                    .foregroundStyle(p.textMuted)
                 Image(systemName: isDecksExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 22)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(p.textMuted)
             }
-            .padding(.leading, LunarTokens.space3)
-            .padding(.trailing, LunarTokens.space1)
-            .padding(.top, LunarTokens.space5)
-            .padding(.bottom, LunarTokens.space1)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(isDecksExpanded ? "Hide Decks" : "Show Decks")
+        .padding(.horizontal, LunarTokens.space3)
+        .padding(.top, LunarTokens.space5)
+        .padding(.bottom, LunarTokens.space1)
+    }
+}
+
+private struct SidebarDeckDropRow: View {
+    let deck: Deck
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onDropCardId: (String) -> Void
+
+    @State private var isDropTargeted = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let p = LunarPalette(for: colorScheme)
+
+        SidebarNavRow(
+            title: deck.title,
+            systemImage: "book.closed",
+            count: deck.dueCount,
+            isSelected: isSelected
+        ) {
+            onSelect()
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(p.accent, lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.text], isTargeted: $isDropTargeted) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: NSString.self) { item, _ in
+                guard let raw = item as? String, raw.hasPrefix("card:") else { return }
+                let cardId = String(raw.dropFirst("card:".count))
+                guard !cardId.isEmpty else { return }
+                DispatchQueue.main.async {
+                    onDropCardId(cardId)
+                }
+            }
+            return true
+        }
     }
 }
 
@@ -175,61 +217,50 @@ private struct SidebarNavRow: View {
     let title: String
     let systemImage: String
     let count: Int
-    let accentCount: Bool
     let isSelected: Bool
     let action: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+        let p = LunarPalette(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
         Button(action: action) {
-            HStack(spacing: LunarTokens.space2) {
+            HStack(spacing: LunarTokens.space2 + 2) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isSelected ? p.textPrimary : p.textSecondary)
                     .frame(width: 18, alignment: .center)
 
                 Text(title)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isSelected ? p.textPrimary : p.textSecondary)
                     .lineLimit(1)
 
                 Spacer(minLength: LunarTokens.space2)
 
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 12, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(
-                            accentCount
-                                ? LunarTokens.neutralHighlight
-                                : .secondary
-                        )
+                        .foregroundStyle(isSelected ? p.textPrimary : p.textMuted)
                 }
             }
             .padding(.horizontal, LunarTokens.space3)
             .frame(height: 32)
             .background {
                 if isSelected {
-                    shape.fill(Color.primary.opacity(0.11))
+                    shape.fill(p.raised)
                 } else if isHovered {
-                    shape.fill(Color.primary.opacity(LunarTokens.hoverFillOpacity))
-                }
-            }
-            .overlay {
-                if isSelected {
-                    shape.strokeBorder(LunarTokens.hairlineBorder(), lineWidth: LunarTokens.hairlineWidth)
-                        .allowsHitTesting(false)
+                    shape.fill(p.raised.opacity(0.50))
                 }
             }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .onHover { isHovered = $0 }
         .animation(LunarTokens.hoverAnimation, value: isHovered)
     }
 }

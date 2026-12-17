@@ -2,6 +2,20 @@
 
 All notable changes to **Lunar** are documented in this file.
 
+## [0.2.0] - 2026-12-17
+
+### Architecture & Core
+- **Embedded Rust + SQLite Core:** Replaced the external Go HTTP daemon with an in-process Rust static library (`liblunar_core.a`) linked via C-FFI (`CLunarCore`), removing localhost port binding and child-process management. Added `concept_maps` SQLite schema support for upcoming visual mapping tools.
+
+### Design & Study Experience
+- **Native Liquid Glass Redesign:** Introduced adaptive Dark Slate and Warm Paper palettes paired with `New York` (18px) flashcard typography, offline KaTeX math rendering, `Editorial Unfold` card reveal, `Swift Glass Crossfade` transitions, Swiss Mechanical press feedback, and trackpad haptics.
+- **Multi-Discipline Study & Drag-and-Drop:** Added discipline presets (Law, Mathematics, Economics, Medicine, History, Computer Science, Languages, and custom subjects), a cleaner Deck Editor dialog, reliable single/multi-selection, and native drag-and-drop for decks, chapters, cards, and sidebar transfers.
+- **Italian & English Localization:** Added full Italian and English UI translations, `.lproj` bundle metadata, live macOS menu bar localization (`NativeMenuLocalizer`), and localized context menus.
+- **Studio Stereo Acoustics:** Reworked `AudioCueManager` to 48 kHz stereo `AVAudioEngine` synthesis with 3-voice polyphony, organic acoustic envelopes, and sound preview buttons in Settings.
+- **Optional Modules:** Moved the 2D Grapher & CAS into an optional toggleable module under Plugins; removed Gauntlet mode.
+
+---
+
 ## [0.1.1] - 2026-11-18
 
 ### 2D Grapher

@@ -25,7 +25,7 @@ struct DomainModelsTests {
 
         let deck = try JSONDecoder().decode(Deck.self, from: goJSON)
         #expect(deck.id == "deck-real-analysis")
-        #expect(deck.category == .realAnalysis)
+        #expect(deck.category == "Real Analysis")
         #expect(deck.difficulty == .hard)
         #expect(deck.cardCount == 12)
         #expect(deck.dueCount == 4)
@@ -64,7 +64,7 @@ struct DomainModelsTests {
 
         let card = try JSONDecoder().decode(Flashcard.self, from: minimalGoJSON)
         #expect(card.topic == "")
-        #expect(card.cardType == nil)
+        #expect(card.cardType == "")
         #expect(card.explanation == "")
         #expect(card.lastReviewed == "")
         #expect(card.masteryStage == .new)
@@ -98,7 +98,7 @@ struct DomainModelsTests {
         """.data(using: .utf8)!
 
         let fullCard = try JSONDecoder().decode(Flashcard.self, from: fullGoJSON)
-        #expect(fullCard.cardType == .theorem)
+        #expect(fullCard.cardType == "theorem")
         #expect(fullCard.masteryStage == .mastered)
         #expect(fullCard.accuracyPercent == 100)
         #expect(fullCard.history.first?.durationMs == 4200)
@@ -115,13 +115,12 @@ struct DomainModelsTests {
             sessionId: "sess-1",
             deckId: "deck-1",
             deckIds: [],
-            mode: .survival,
+            mode: .standard,
             currentIndex: 2,
             cardIds: ["c1", "c2", "c3"],
             reviewedCardIds: ["c1", "c2"],
             correctCount: 2,
             incorrectCount: 0,
-            livesLeft: 3,
             startedAt: "2026-11-17T09:00:00Z"
         )
         let activeData = try JSONEncoder().encode(active)
@@ -138,7 +137,6 @@ struct DomainModelsTests {
             cardsReviewed: 10,
             correctCount: 8,
             incorrectCount: 2,
-            livesLeft: nil,
             durationSeconds: 185,
             completedAt: "2026-11-17T09:30:00Z"
         )
@@ -154,53 +152,39 @@ struct DomainModelsTests {
         #expect(pred == IntervalPrediction(days: 6, label: "6d"))
     }
 
-    @Test("CoreProcessManager parses LUNAR_CORE_ADDR stdout lines")
-    func parseCoreAddress() {
-        #expect(
-            CoreProcessManager.parseCoreAddress(fromLine: "LUNAR_CORE_ADDR=127.0.0.1:54321\n")
-                == URL(string: "http://127.0.0.1:54321")
-        )
-        #expect(
-            CoreProcessManager.parseCoreAddress(fromLine: "  LUNAR_CORE_ADDR=http://127.0.0.1:8080  ")
-                == URL(string: "http://127.0.0.1:8080")
-        )
-        #expect(CoreProcessManager.parseCoreAddress(fromLine: "starting server...") == nil)
-        #expect(CoreProcessManager.parseCoreAddress(fromLine: "LUNAR_CORE_ADDR=") == nil)
-    }
-
     @Test("LunarFolioMark generates non-empty geometry path")
     func folioMarkPath() {
         let path = LunarFolioMark().path(in: CGRect(x: 0, y: 0, width: 32, height: 32))
         #expect(!path.isEmpty)
     }
 
-    @Test("CoreProcessManager deduplicates concurrent starts and parses stdout immediately")
-    @MainActor
-    func concurrentStartDeduplication() async throws {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("lunar-proc-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+    @Test("L10n localizes cleanly in Italian and English")
+    func localizationLanguages() {
+        let it = L10n(.it)
+        let en = L10n(.en)
+        #expect(it.navToday == "Oggi")
+        #expect(en.navToday == "Today")
+        #expect(it.subjectDisplay("law") == "Giurisprudenza")
+        #expect(en.subjectDisplay("law") == "Law")
+    }
 
-        let scriptURL = tempDir.appendingPathComponent("mock-core.sh")
-        let script = """
-        #!/bin/sh
-        echo "LUNAR_CORE_ADDR=127.0.0.1:49999"
-        sleep 10
-        """
-        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+    @Test("RustCoreClient runs SQLite CRUD, review, and concept maps in memory")
+    func rustCoreClientInMemory() async throws {
+        let client = try RustCoreClient(databasePath: ":memory:")
+        #expect(try await client.health())
+        let created = try await client.createDeck(Deck(title: "Diritto Privato", category: "law"))
+        #expect(created.title == "Diritto Privato")
+        #expect(created.category == "law")
 
-        let manager = CoreProcessManager(binaryURL: scriptURL)
-        async let first = manager.start()
-        async let second = manager.start()
-        let (c1, c2) = try await (first, second)
+        let card = try await client.createCard(
+            Flashcard(deckId: created.id, topic: "Contratti", cardType: "rule", front: "Art. 1321 c.c.", back: "Nozione di contratto")
+        )
+        #expect(card.front == "Art. 1321 c.c.")
 
-        let url1 = await c1.baseURL
-        let url2 = await c2.baseURL
-        #expect(url1 == URL(string: "http://127.0.0.1:49999"))
-        #expect(url2 == url1)
-        #expect(manager.state == .connected(URL(string: "http://127.0.0.1:49999")!))
-        await manager.stop()
-        #expect(manager.state == .idle)
+        let map = try await client.saveConceptMap(
+            ConceptMap(deckId: created.id, title: "Mappa Obbligazioni", nodesJson: "[{\"label\":\"Contratto\"}]")
+        )
+        let maps = try await client.listConceptMaps()
+        #expect(maps.contains(where: { $0.id == map.id && $0.title == "Mappa Obbligazioni" }))
     }
 }

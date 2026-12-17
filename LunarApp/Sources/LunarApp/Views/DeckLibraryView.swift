@@ -1,62 +1,89 @@
 import SwiftUI
 
-/// Smart `Today` review hub combining summary metrics, crash recovery, `Study Due` CTA,
-/// and a segmented `Due | All` glassmorphic deck grid (study-only; deck editing lives in `Library`).
+/// Clean Today review hub matching Figma Screens 1 & 2:
+/// Borderless typographic stat strip, optional resume bar, and 2-column borderless DeckCards.
 public struct DeckLibraryView: View {
     @Bindable var libraryVM: LibraryViewModel
+    public let onNewDeck: () -> Void
     public let onStartStudy: (StudyLaunchRequest) -> Void
 
     @State private var showOnlyDue: Bool = false
     @Environment(\.colorScheme) private var colorScheme
 
     private let columns = [
-        GridItem(.adaptive(minimum: 270, maximum: 380), spacing: LunarTokens.space4)
+        GridItem(.adaptive(minimum: 320, maximum: 520), spacing: LunarTokens.space4)
     ]
 
     public init(
         libraryVM: LibraryViewModel,
+        onNewDeck: @escaping () -> Void = {},
         onStartStudy: @escaping (StudyLaunchRequest) -> Void = { _ in }
     ) {
         self.libraryVM = libraryVM
+        self.onNewDeck = onNewDeck
         self.onStartStudy = onStartStudy
     }
 
     public var body: some View {
+        let p = LunarPalette(for: colorScheme)
+        let l10n = libraryVM.l10n
         let displayedDecks = showOnlyDue
             ? libraryVM.decks.filter { $0.dueCount > 0 }
             : libraryVM.decks
 
         ScrollView {
-            VStack(alignment: .leading, spacing: LunarTokens.space5) {
+            VStack(alignment: .leading, spacing: LunarTokens.space6) {
+                Text(l10n.navToday)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+
                 if let resume = libraryVM.resolveActiveSessionLaunch() {
                     crashRecoveryBanner(
                         deck: resume.deck,
                         cards: resume.cards,
-                        state: resume.state
+                        state: resume.state,
+                        palette: p,
+                        l10n: l10n
                     )
                 }
 
-                summaryStrip
+                summaryStrip(palette: p, l10n: l10n)
+
+                Rectangle()
+                    .fill(p.hairline)
+                    .frame(height: 1)
 
                 if !libraryVM.decks.isEmpty {
                     HStack {
+                        Text(l10n.dueDecksHeading)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(p.textPrimary)
+
+                        Spacer()
+
                         LunarSegmentedControl(
                             selection: $showOnlyDue,
                             options: [
-                                (false, "All"),
-                                (true, "Due")
+                                (false, l10n.allDisciplines),
+                                (true, l10n.dueOnly)
                             ]
                         )
-
-                        Spacer()
                     }
                 }
 
                 if libraryVM.isLoading && libraryVM.decks.isEmpty {
-                    ProgressView("Loading decks")
+                    ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 240)
                 } else if displayedDecks.isEmpty {
-                    emptyState
+                    ContentUnavailableView {
+                        Label(l10n.noDecksYet, systemImage: "book.closed")
+                    } actions: {
+                        if libraryVM.decks.isEmpty {
+                            Button(l10n.newDeck, action: onNewDeck)
+                                .buttonStyle(LunarPrimaryButtonStyle())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 220)
                 } else {
                     LazyVGrid(columns: columns, spacing: LunarTokens.space4) {
                         ForEach(displayedDecks) { deck in
@@ -65,48 +92,96 @@ public struct DeckLibraryView: View {
 
                             DeckCardView(
                                 deck: deck,
+                                l10n: l10n,
                                 masteryRatio: libraryVM.masteryRatio(for: deck.id),
                                 masteryPercent: libraryVM.masteryPercent(for: deck.id),
                                 onOpen: {
+                                    LunarHaptics.performSelection(enabled: libraryVM.preferences.hapticsEnabled)
                                     libraryVM.selection = .deck(deck.id)
                                 },
                                 onStudyDue: dueCards.isEmpty ? nil : {
-                                    onStartStudy(StudyLaunchRequest(deck: deck, cards: dueCards, mode: .standard))
+                                    onStartStudy(StudyLaunchRequest(deck: deck, cards: dueCards))
                                 },
                                 onStudyAll: cards.isEmpty ? nil : {
-                                    onStartStudy(StudyLaunchRequest(deck: deck, cards: cards, mode: .standard))
+                                    onStartStudy(StudyLaunchRequest(deck: deck, cards: cards))
                                 }
                             )
                         }
                     }
                 }
             }
-            .padding(LunarTokens.space6)
+            .padding(LunarTokens.space8)
         }
-        .navigationTitle("Today")
+        .navigationTitle("")
     }
 
-    private func crashRecoveryBanner(deck: Deck, cards: [Flashcard], state: ActiveSessionState) -> some View {
+    private func summaryStrip(palette p: LunarPalette, l10n: L10n) -> some View {
+        let dueRequest = libraryVM.buildTodayDueStudyRequest()
+        return HStack(spacing: LunarTokens.space6) {
+            statCell(label: l10n.statDecks, value: "\(libraryVM.decks.count)", palette: p)
+            verticalHairline(palette: p)
+            statCell(label: l10n.statDueToday, value: "\(libraryVM.totalDue)", palette: p)
+            verticalHairline(palette: p)
+            statCell(label: l10n.statRetention, value: "\(libraryVM.overallMasteryPercent)%", palette: p)
+
+            Spacer()
+
+            Button(l10n.reviewDue(libraryVM.totalDue)) {
+                if let dueRequest {
+                    onStartStudy(dueRequest)
+                }
+            }
+            .buttonStyle(LunarPrimaryButtonStyle())
+            .disabled(dueRequest == nil)
+        }
+        .padding(.bottom, LunarTokens.space2)
+    }
+
+    private func statCell(label: String, value: String, palette p: LunarPalette) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(p.textMuted)
+            Text(value)
+                .font(.system(size: 24, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(p.textPrimary)
+        }
+    }
+
+    private func verticalHairline(palette p: LunarPalette) -> some View {
+        Rectangle()
+            .fill(p.hairline)
+            .frame(width: 1, height: 32)
+    }
+
+    private func crashRecoveryBanner(
+        deck: Deck,
+        cards: [Flashcard],
+        state: ActiveSessionState,
+        palette p: LunarPalette,
+        l10n: L10n
+    ) -> some View {
         HStack(spacing: LunarTokens.space4) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Unfinished Session")
+                Text(l10n.resumeSessionBanner)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(p.textPrimary)
 
-                Text("\(deck.title) — \(state.reviewedCardIds.count) of \(state.cardIds.count) reviewed")
-                    .font(.system(size: 12))
+                Text("\(deck.title) · \(state.reviewedCardIds.count) / \(state.cardIds.count)")
+                    .font(.system(size: 12, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(p.textSecondary)
             }
 
             Spacer()
 
-            Button("Discard") {
+            Button(l10n.cancel) {
                 Task { await libraryVM.discardActiveSession() }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(LunarGlassButtonStyle(compact: true))
 
-            Button("Resume") {
+            Button(l10n.resumeAction) {
                 let resolvedDeckTitles = state.deckIds.compactMap { id in
                     libraryVM.deck(for: id)?.title
                 }
@@ -114,314 +189,109 @@ public struct DeckLibraryView: View {
                     deck: deck,
                     cards: cards,
                     mode: state.mode,
-                    startingLives: state.livesLeft,
                     deckIds: state.deckIds.isEmpty ? [deck.id] : state.deckIds,
                     deckTitles: resolvedDeckTitles.isEmpty ? [deck.title] : resolvedDeckTitles,
                     restoredState: state
                 ))
             }
-            .buttonStyle(MonochromeProminentButtonStyle())
+            .buttonStyle(LunarPrimaryButtonStyle(compact: true))
         }
-        .padding(.horizontal, LunarTokens.space5)
-        .padding(.vertical, LunarTokens.space3)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius, isSelected: true)
-    }
-
-    private var summaryStrip: some View {
-        HStack(spacing: LunarTokens.space6) {
-            SummaryStatItem(label: "Decks", value: "\(libraryVM.decks.count)")
-            Divider().frame(height: 24)
-            SummaryStatItem(label: "Total Cards", value: "\(libraryVM.totalCards)")
-            Divider().frame(height: 24)
-            SummaryStatItem(
-                label: "Due Today",
-                value: "\(libraryVM.totalDue)",
-                highlight: libraryVM.totalDue > 0
-            )
-            Divider().frame(height: 24)
-            SummaryStatItem(label: "Mastery", value: "\(libraryVM.overallMasteryPercent)%")
-            Spacer()
-
-            if let dueRequest = libraryVM.buildTodayDueStudyRequest() {
-                Button {
-                    onStartStudy(dueRequest)
-                } label: {
-                    Text("Study Due (\(dueRequest.cards.count))")
-                        .monospacedDigit()
-                }
-                .buttonStyle(MonochromeProminentButtonStyle())
-            }
-        }
-        .padding(.horizontal, LunarTokens.space5)
-        .padding(.vertical, LunarTokens.space3)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if showOnlyDue {
-            ContentUnavailableView(
-                "Nothing Due Today",
-                systemImage: "checkmark.circle",
-                description: Text("All scheduled cards have been reviewed.")
-            )
-            .frame(maxWidth: .infinity, minHeight: 260)
-        } else {
-            ContentUnavailableView {
-                Label("No Decks", systemImage: "square.stack.3d.up")
-            } description: {
-                Text("Create decks in Library to begin studying.")
-            } actions: {
-                Button("Open Library") {
-                    libraryVM.selection = .library
-                }
-                .buttonStyle(MonochromeProminentButtonStyle())
-            }
-            .frame(maxWidth: .infinity, minHeight: 260)
-        }
+        .padding(LunarTokens.space4)
+        .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
     }
 }
 
-private struct SummaryStatItem: View {
-    let label: String
-    let value: String
-    var highlight: Bool = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 16, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(highlight ? LunarTokens.neutralHighlight : .primary)
-        }
-    }
-}
-
-/// Glassmorphic deck card with quiet metadata, optional chapter structure summary,
-/// optional management actions, optional bounded drag reorder, and a single 4pt mastery bar.
+/// Borderless tonal DeckCard matching Figma (`03 · Components` & `Today`).
 public struct DeckCardView: View {
     public let deck: Deck
+    public let l10n: L10n
     public let masteryRatio: Double
     public let masteryPercent: Int
-    public var structureSummary: String? = nil
     public let onOpen: () -> Void
-    public var onEdit: (() -> Void)? = nil
-    public var onDelete: (() -> Void)? = nil
-    public var onRename: (() -> Void)? = nil
-    public var onStudyDue: (() -> Void)? = nil
-    public var onStudyAll: (() -> Void)? = nil
-    public var onExport: (() -> Void)? = nil
-    public var canDragToReorder: Bool = false
-    public var isBeingDragged: Bool = false
-    public var onDragChanged: ((CGPoint) -> Void)? = nil
-    public var onDragEnded: (() -> Void)? = nil
+    public let onStudyDue: (() -> Void)?
+    public let onStudyAll: (() -> Void)?
 
     @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         deck: Deck,
+        l10n: L10n = L10n(.system),
         masteryRatio: Double,
         masteryPercent: Int,
-        structureSummary: String? = nil,
         onOpen: @escaping () -> Void,
-        onEdit: (() -> Void)? = nil,
-        onDelete: (() -> Void)? = nil,
-        onRename: (() -> Void)? = nil,
         onStudyDue: (() -> Void)? = nil,
-        onStudyAll: (() -> Void)? = nil,
-        onExport: (() -> Void)? = nil,
-        canDragToReorder: Bool = false,
-        isBeingDragged: Bool = false,
-        onDragChanged: ((CGPoint) -> Void)? = nil,
-        onDragEnded: (() -> Void)? = nil
+        onStudyAll: (() -> Void)? = nil
     ) {
         self.deck = deck
+        self.l10n = l10n
         self.masteryRatio = masteryRatio
         self.masteryPercent = masteryPercent
-        self.structureSummary = structureSummary
         self.onOpen = onOpen
-        self.onEdit = onEdit
-        self.onDelete = onDelete
-        self.onRename = onRename
         self.onStudyDue = onStudyDue
         self.onStudyAll = onStudyAll
-        self.onExport = onExport
-        self.canDragToReorder = canDragToReorder
-        self.isBeingDragged = isBeingDragged
-        self.onDragChanged = onDragChanged
-        self.onDragEnded = onDragEnded
-    }
-
-    private var hasManagementMenu: Bool {
-        onRename != nil || onEdit != nil || onExport != nil || onDelete != nil
     }
 
     public var body: some View {
-        let cardContent = VStack(alignment: .leading, spacing: LunarTokens.space3) {
-            HStack(spacing: LunarTokens.space2) {
-                Button(action: handleOpenTap) {
-                    HStack(spacing: LunarTokens.space2) {
-                        Text(deck.category.rawValue)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
+        let p = LunarPalette(for: colorScheme)
 
-                        Spacer()
+        VStack(alignment: .leading, spacing: LunarTokens.space3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(deck.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                    .lineLimit(1)
 
-                        Text(deck.difficulty.displayName)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                Spacer()
 
-                if hasManagementMenu {
-                    Menu {
-                        deckMenuContent
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 22)
-                            .background(
-                                Color.primary.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-                                    .allowsHitTesting(false)
-                            }
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("Deck Actions")
+                if deck.dueCount > 0 {
+                    Text(l10n.dueCount(deck.dueCount))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(p.accent)
+                } else {
+                    Text(l10n.caughtUp)
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.textMuted)
                 }
             }
 
-            Button(action: handleOpenTap) {
-                VStack(alignment: .leading, spacing: LunarTokens.space3) {
-                    VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                        Text(deck.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        Text(deck.description.isEmpty ? "No description" : deck.description)
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .frame(minHeight: 34, alignment: .topLeading)
-                    }
-
-                    if let structureSummary {
-                        Text(structureSummary)
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    VStack(alignment: .leading, spacing: LunarTokens.space2) {
-                        HStack(spacing: LunarTokens.space2) {
-                            MasteryBar(progress: masteryRatio)
-                            Text("\(masteryPercent)%")
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-
-                        HStack(spacing: LunarTokens.space3) {
-                            Text("\(deck.cardCount) cards")
-                                .font(.system(size: 12, weight: .regular))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-
-                            Spacer()
-
-                            if deck.dueCount > 0 {
-                                Text("\(deck.dueCount) due")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(LunarTokens.neutralHighlight)
-                            } else {
-                                Text("Caught up")
-                                    .font(.system(size: 12, weight: .regular))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            if !deck.description.isEmpty {
+                Text(deck.description)
+                    .font(.system(size: 13))
+                    .foregroundStyle(p.textSecondary)
+                    .lineLimit(2)
             }
-            .buttonStyle(QuietPressButtonStyle())
+
+            MasteryBar(progress: masteryRatio)
+
+            HStack {
+                Text("\(l10n.subjectDisplay(deck.category)) · \(l10n.cardsCount(deck.cardCount)) · \(l10n.chaptersCount(deck.chapters.count))")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(p.textMuted)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Text("\(masteryPercent)%")
+                    .font(.system(size: 12, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(p.textSecondary)
+            }
         }
         .padding(LunarTokens.space5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .lunarGlassCard(cornerRadius: LunarTokens.cardRadius, isHovered: isHovered)
-        .opacity(isBeingDragged ? 0.25 : 1.0)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius, isHovered: isHovered)
+        .contentShape(RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous))
+        .onTapGesture(perform: onOpen)
+        .onHover { isHovered = $0 }
         .contextMenu {
-            deckMenuContent
-        }
-
-        if canDragToReorder, let onDragChanged, let onDragEnded {
-            cardContent
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                        .onChanged { value in
-                            onDragChanged(value.location)
-                        }
-                        .onEnded { _ in
-                            onDragEnded()
-                        }
-                )
-        } else {
-            cardContent
-        }
-    }
-
-    private func handleOpenTap() {
-        guard !isBeingDragged else { return }
-        onOpen()
-    }
-
-    @ViewBuilder
-    private var deckMenuContent: some View {
-        Button("Open Deck", action: onOpen)
-
-        if let onStudyDue, deck.dueCount > 0 {
-            Button("Study Due (\(deck.dueCount))", action: onStudyDue)
-        }
-        if let onStudyAll, deck.cardCount > 0 {
-            Button("Study All", action: onStudyAll)
-        }
-
-        if hasManagementMenu {
-            Divider()
-
-            if let onRename {
-                Button("Rename Deck", action: onRename)
+            if let onStudyDue {
+                Button(l10n.reviewDue(deck.dueCount), action: onStudyDue)
             }
-            if let onEdit {
-                Button("Edit Details & Chapters", action: onEdit)
-            }
-
-            if let onExport {
-                Divider()
-                Button("Export", action: onExport)
-            }
-
-            if let onDelete {
-                Divider()
-                Button("Delete Deck", role: .destructive, action: onDelete)
+            if let onStudyAll {
+                Button(l10n.studyAll, action: onStudyAll)
             }
         }
     }

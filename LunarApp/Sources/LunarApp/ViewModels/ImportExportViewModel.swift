@@ -33,7 +33,7 @@ public final class ImportExportViewModel {
     // Import state
     public var importTarget: ImportTargetSelection
     public var newDeckTitle: String = ""
-    public var newDeckCategory: SubjectCategory = .generalMath
+    public var newDeckCategory: String = "General"
     public var importFormat: IOFormat = .markdown
     public var targetTopic: String = ""
     public var importContent: String = ""
@@ -131,7 +131,7 @@ public final class ImportExportViewModel {
 
         let targetDeckId: String?
         let title: String?
-        let category: SubjectCategory?
+        let category: String?
 
         switch importTarget {
         case .existing(let id):

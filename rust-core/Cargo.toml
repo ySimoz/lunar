@@ -1,0 +1,20 @@
+[package]
+name = "lunar_core"
+version = "0.2.0"
+edition = "2021"
+description = "Embedded SQLite + SM-2 + import/export core library for Lunar"
+
+[lib]
+name = "lunar_core"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+csv = "1"
+regex = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }

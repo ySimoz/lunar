@@ -21,11 +21,20 @@ public struct CardEditorSheet: View {
         }
     }
 
-    private enum EditorTab: String, CaseIterable, Identifiable {
-        case promptAndAnswer = "Prompt & Answer"
-        case layersAndNotes = "Layers & Notes"
+    private enum EditorTab: CaseIterable, Identifiable {
+        case promptAndAnswer
+        case layersAndNotes
 
-        var id: String { rawValue }
+        var id: Self { self }
+
+        func title(in l10n: L10n) -> String {
+            switch self {
+            case .promptAndAnswer:
+                l10n.isItalian ? "Domanda e risposta" : "Prompt & Answer"
+            case .layersAndNotes:
+                l10n.isItalian ? "Passaggi e note" : "Layers & Notes"
+            }
+        }
     }
 
     public let deck: Deck
@@ -33,11 +42,12 @@ public struct CardEditorSheet: View {
     public let existingCard: Flashcard?
     public let fontFamily: String
     public let fontSize: String
+    public let l10n: L10n
     public let onSave: (Flashcard) -> Void
 
     @State private var selectedDeckId: String
     @State private var topic: String
-    @State private var cardType: CardType
+    @State private var cardType: String
     @State private var difficulty: Difficulty
     @State private var front: String
     @State private var back: String
@@ -53,19 +63,21 @@ public struct CardEditorSheet: View {
     @State private var clipboardNoticeTask: Task<Void, Never>?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         deck: Deck,
         availableDecks: [Deck] = [],
         existingCard: Flashcard? = nil,
         initialTopic: String? = nil,
-        initialCardType: CardType? = nil,
+        initialCardType: String? = nil,
         initialFront: String = "",
         initialBack: String = "",
         initialExplanation: String = "",
         initialTags: [String] = [],
-        fontFamily: String = "serif",
+        fontFamily: String = "new-york",
         fontSize: String = "base",
+        l10n: L10n = L10n(.en),
         onSave: @escaping (Flashcard) -> Void
     ) {
         self.deck = deck
@@ -73,11 +85,12 @@ public struct CardEditorSheet: View {
         self.existingCard = existingCard
         self.fontFamily = fontFamily
         self.fontSize = fontSize
+        self.l10n = l10n
         self.onSave = onSave
 
         _selectedDeckId = State(initialValue: existingCard?.deckId ?? deck.id)
         _topic = State(initialValue: existingCard?.topic ?? initialTopic ?? deck.chapters.first ?? "")
-        _cardType = State(initialValue: existingCard?.cardType ?? initialCardType ?? .definition)
+        _cardType = State(initialValue: existingCard?.cardType ?? initialCardType ?? "")
         _difficulty = State(initialValue: existingCard?.difficulty ?? deck.difficulty)
         _front = State(initialValue: existingCard?.front ?? initialFront)
         _back = State(initialValue: existingCard?.back ?? initialBack)
@@ -179,7 +192,7 @@ public struct CardEditorSheet: View {
 
     private var headerBar: some View {
         HStack(spacing: LunarTokens.space3) {
-            Text(existingCard == nil ? "New Card" : "Edit Card")
+            Text(existingCard == nil ? l10n.newCard : l10n.edit)
                 .font(.system(size: 16, weight: .semibold))
 
             Spacer()
@@ -196,11 +209,11 @@ public struct CardEditorSheet: View {
                 HStack(spacing: 5) {
                     Image(systemName: "photo.on.rectangle")
                         .font(.system(size: 12, weight: .medium))
-                    Text("Paste image")
+                    Text(l10n.isItalian ? "Incolla immagine" : "Paste image")
                         .font(.system(size: 12, weight: .medium))
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(LunarGlassButtonStyle(compact: true))
             .help("Paste image from clipboard into \(lastActiveField.displayName)")
 
             Button {
@@ -209,12 +222,11 @@ public struct CardEditorSheet: View {
                 HStack(spacing: 6) {
                     Image(systemName: "sum")
                         .font(.system(size: 13, weight: .medium))
-                    Text("Symbols")
+                    Text(l10n.isItalian ? "Simboli" : "Symbols")
                         .font(.system(size: 12, weight: .medium))
-                    KeycapLabel("⌘K")
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(LunarGlassButtonStyle(compact: true))
             .keyboardShortcut("k", modifiers: .command)
             .popover(isPresented: $showSymbolPopover, arrowEdge: .bottom) {
                 MathSymbolPopover(activeFieldLabel: lastActiveField.displayName) { markup in
@@ -222,14 +234,15 @@ public struct CardEditorSheet: View {
                 }
             }
 
-            Button("Cancel") { dismiss() }
+            Button(l10n.cancel) { dismiss() }
+                .buttonStyle(LunarGlassButtonStyle())
                 .keyboardShortcut(.cancelAction)
 
-            Button(existingCard == nil ? "Create" : "Save") {
+            Button(existingCard == nil ? l10n.newCard : l10n.save) {
                 commit()
             }
             .keyboardShortcut(.defaultAction)
-            .buttonStyle(MonochromeProminentButtonStyle())
+            .buttonStyle(LunarPrimaryButtonStyle())
             .disabled(!canSave)
         }
         .padding(.horizontal, LunarTokens.space5)
@@ -258,18 +271,18 @@ public struct CardEditorSheet: View {
             // Compact horizontal Classification row
             HStack(alignment: .bottom, spacing: LunarTokens.space3) {
                 VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                    Text("Chapter")
+                    Text(l10n.chapterField)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 4) {
                         TextField("", text: $topic, prompt: Text(""))
-                            .accessibilityLabel("Chapter")
+                            .accessibilityLabel(l10n.chapterField)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
 
                         if !activeDeck.chapters.isEmpty {
                             Menu {
-                                Button("General") { topic = "" }
+                                Button(l10n.allChapters) { topic = "" }
                                 Divider()
                                 ForEach(activeDeck.chapters, id: \.self) { chapter in
                                     Button(chapter) { topic = chapter }
@@ -283,38 +296,32 @@ public struct CardEditorSheet: View {
                                         Color.primary.opacity(0.05),
                                         in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     )
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
-                                            .allowsHitTesting(false)
-                                    }
                             }
                             .menuStyle(.button)
                             .buttonStyle(.plain)
                             .menuIndicator(.hidden)
                             .fixedSize()
-                            .help("Choose Chapter")
                         }
                     }
                 }
 
                 VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                    Text("Type")
+                    Text(l10n.cardKindField)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
-                    LunarMenuPicker(
-                        selection: $cardType,
-                        options: CardType.allCases.map { ($0, $0.displayName) }
-                    )
+                    TextField("", text: $cardType, prompt: Text(l10n.isItalian ? "articolo, definizione..." : "rule, concept..."))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(width: 140)
                 }
 
                 VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                    Text("Difficulty")
+                    Text(l10n.difficultyField)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                     LunarMenuPicker(
                         selection: $difficulty,
-                        options: Difficulty.allCases.map { ($0, $0.displayName) }
+                        options: Difficulty.allCases.map { ($0, l10n.difficultyName($0)) }
                     )
                 }
             }
@@ -322,9 +329,10 @@ public struct CardEditorSheet: View {
             LunarSegmentedControl(
                 selection: $activeTab,
                 options: EditorTab.allCases.map { tab in
+                    let label = tab.title(in: l10n)
                     let title = (tab == .layersAndNotes && !layers.isEmpty)
-                        ? "\(tab.rawValue) (\(layers.count))"
-                        : tab.rawValue
+                        ? "\(label) (\(layers.count))"
+                        : label
                     return (tab, title)
                 },
                 fullWidth: true
@@ -343,7 +351,7 @@ public struct CardEditorSheet: View {
     private var promptAndAnswerFields: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
             VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                Text("Front")
+                Text(l10n.frontField)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 CleanTextEditor(text: $front)
@@ -352,7 +360,7 @@ public struct CardEditorSheet: View {
                     .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
+                            .strokeBorder(LunarTokens.hairline(colorScheme), lineWidth: 1)
                     }
                     .focused($focusedField, equals: .front)
 
@@ -361,7 +369,7 @@ public struct CardEditorSheet: View {
             .frame(maxHeight: .infinity)
 
             VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                Text("Back")
+                Text(l10n.backField)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 CleanTextEditor(text: $back)
@@ -370,7 +378,7 @@ public struct CardEditorSheet: View {
                     .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
+                            .strokeBorder(LunarTokens.hairline(colorScheme), lineWidth: 1)
                     }
                     .focused($focusedField, equals: .back)
 
@@ -392,21 +400,20 @@ public struct CardEditorSheet: View {
                     Button {
                         let newLayer = CardLayer(
                             id: "layer-\(UUID().uuidString.prefix(8))",
-                            title: "Step \(layers.count + 1)",
+                            title: "\(l10n.stepPrefix) \(layers.count + 1)",
                             content: ""
                         )
                         layers.append(newLayer)
                         lastActiveField = .layerContent(newLayer.id)
                     } label: {
-                        Label("Add Layer", systemImage: "plus")
+                        Label(l10n.addHintStep, systemImage: "plus")
                             .font(.system(size: 12, weight: .medium))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(LunarGlassButtonStyle(compact: true))
                 }
 
                 if layers.isEmpty {
-                    Text("No layers added")
+                    Text(l10n.isItalian ? "Nessun passaggio aggiunto" : "No layers added")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, LunarTokens.space2)
@@ -427,7 +434,6 @@ public struct CardEditorSheet: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         .buttonStyle(.borderless)
-                                        .help("Remove layer")
                                     }
                                     CleanTextEditor(text: $layer.content)
                                         .padding(LunarTokens.space2)
@@ -435,12 +441,12 @@ public struct CardEditorSheet: View {
                                         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous))
                                         .overlay {
                                             RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                                                .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
+                                                .strokeBorder(LunarTokens.hairline(colorScheme), lineWidth: 1)
                                         }
                                         .focused($focusedField, equals: .layerContent(layer.id))
                                 }
                                 .padding(LunarTokens.space3)
-                                .lunarGlassCard(cornerRadius: LunarTokens.controlRadius)
+                                .lunarSurfaceCard(cornerRadius: LunarTokens.controlRadius)
                             }
                         }
                     }
@@ -449,7 +455,7 @@ public struct CardEditorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                Text("Notes")
+                Text(l10n.notesDisclosure)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                 CleanTextEditor(text: $explanation)
@@ -458,7 +464,7 @@ public struct CardEditorSheet: View {
                     .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
+                            .strokeBorder(LunarTokens.hairline(colorScheme), lineWidth: 1)
                     }
                     .focused($focusedField, equals: .explanation)
 
@@ -490,13 +496,14 @@ public struct CardEditorSheet: View {
 
                 VStack(alignment: .leading, spacing: LunarTokens.space4) {
                     HStack(spacing: LunarTokens.space2) {
-                        CardTypeDot(cardType)
-                        Text(cardType.displayName)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Text("·")
-                            .foregroundStyle(.secondary)
-                        Text(difficulty.displayName)
+                        if !cardType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(cardType)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text("·")
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(l10n.difficultyName(difficulty))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -518,7 +525,7 @@ public struct CardEditorSheet: View {
                         .opacity(previewBody.isEmpty ? 0 : 1)
 
                         if previewBody.isEmpty {
-                            Text("Enter prompt and answer to preview rendered math.")
+                            Text(l10n.isItalian ? "Inserisci domanda e risposta per l’anteprima." : "Enter prompt and answer to see rendered preview.")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                                 .padding(.top, LunarTokens.space2)
@@ -540,7 +547,7 @@ public struct CardEditorSheet: View {
                 }
                 .padding(LunarTokens.space5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .lunarGlassCard(cornerRadius: LunarTokens.cardRadius)
+                .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
             }
             .padding(LunarTokens.space5)
         }
@@ -629,7 +636,7 @@ public struct CardEditorSheet: View {
             draft.deckId = activeDeck.id
         }
         draft.topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft.cardType = cardType
+        draft.cardType = cardType.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.difficulty = difficulty
         draft.front = finalFront
         draft.back = finalBack
@@ -649,6 +656,7 @@ public struct CardEditorSheet: View {
 
 private struct CardAttachmentStrip: View {
     @Binding var markdown: String
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let attachments = CardAttachmentCodec.extract(from: markdown).attachments
@@ -665,7 +673,7 @@ private struct CardAttachmentStrip: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                     .overlay {
                                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
+                                            .strokeBorder(LunarTokens.hairline(colorScheme), lineWidth: 1)
                                     }
                             } else {
                                 Image(systemName: "photo")
@@ -704,7 +712,7 @@ private struct CardAttachmentStrip: View {
                         )
                         .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(LunarTokens.hairlineBorder(), lineWidth: 1)
+                                .strokeBorder(LunarTokens.hairline(colorScheme), lineWidth: 1)
                         }
                     }
                 }

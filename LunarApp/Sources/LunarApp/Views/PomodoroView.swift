@@ -1,30 +1,40 @@
 import AppKit
 import SwiftUI
 
-/// Calm Ring Clock Pomodoro view with `.monospacedDigit()` countdown
-/// and an instant inline monochrome duration/alert settings panel.
+/// Calm Ring Clock Focus Timer with borderless Liquid Glass controls and Italian/English localization.
 public struct PomodoroView: View {
     @Bindable var pomodoroVM: PomodoroViewModel
+    public let l10n: L10n
 
     @AppStorage("lunar.showPomodoroInMenuBar") private var showPomodoroInMenuBar: Bool = true
     @State private var showSettingsPanel = false
     @State private var hitTargets = PanelHitTargets()
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(pomodoroVM: PomodoroViewModel) {
+    public init(pomodoroVM: PomodoroViewModel, l10n: L10n = L10n(.en)) {
         self.pomodoroVM = pomodoroVM
+        self.l10n = l10n
+    }
+
+    private func phaseName(_ phase: PomodoroPhase) -> String {
+        switch phase {
+        case .focus: l10n.modeFocus
+        case .shortBreak: l10n.modeShortBreak
+        case .longBreak: l10n.modeLongBreak
+        }
     }
 
     public var body: some View {
+        let p = LunarPalette(for: colorScheme)
+
         VStack(spacing: 0) {
-            // Keep header outside ScrollView so hover and clicks never stall on NSScrollView tracking.
             HStack {
                 LunarSegmentedControl(
                     selection: Binding(
                         get: { pomodoroVM.mode },
                         set: { pomodoroVM.switchMode($0) }
                     ),
-                    options: PomodoroPhase.allCases.map { ($0, $0.displayName) }
+                    options: PomodoroPhase.allCases.map { ($0, phaseName($0)) }
                 )
 
                 Spacer()
@@ -36,9 +46,8 @@ public struct PomodoroView: View {
                         .font(.system(size: 13, weight: .medium))
                         .frame(width: 28, height: 24)
                 }
-                .buttonStyle(MonochromeGlassButtonStyle(compact: true))
+                .buttonStyle(LunarGlassButtonStyle(compact: true))
                 .background(AnchorView { hitTargets.buttonView = $0 })
-                .help("Timer Settings")
             }
             .frame(maxWidth: 560)
             .padding(.horizontal, LunarTokens.space6)
@@ -50,31 +59,31 @@ public struct PomodoroView: View {
                     VStack(spacing: LunarTokens.space6) {
                         ZStack {
                             Circle()
-                                .stroke(LunarTokens.neutralTrack, lineWidth: 6)
+                                .stroke(p.hairline, lineWidth: 6)
 
                             Circle()
                                 .trim(from: 0, to: pomodoroVM.progressFraction)
                                 .stroke(
-                                    LunarTokens.neutralHighlight,
+                                    p.accent,
                                     style: StrokeStyle(lineWidth: 6, lineCap: .round)
                                 )
                                 .rotationEffect(.degrees(-90))
-                                .animation(LunarTokens.revealAnimation, value: pomodoroVM.progressFraction)
+                                .animation(LunarTokens.unfoldAnimation, value: pomodoroVM.progressFraction)
 
                             VStack(spacing: LunarTokens.space2) {
-                                Text(pomodoroVM.mode.displayName)
+                                Text(phaseName(pomodoroVM.mode))
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(p.textSecondary)
 
                                 Text(pomodoroVM.formattedTime)
                                     .font(.system(size: 46, weight: .semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(p.textPrimary)
 
-                                Text("Completed: \(pomodoroVM.completedSessions)")
-                                    .font(.system(size: 12))
+                                Text("\(pomodoroVM.completedSessions)")
+                                    .font(.system(size: 12, design: .monospaced))
                                     .monospacedDigit()
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(p.textMuted)
                             }
                         }
                         .frame(width: 236, height: 236)
@@ -83,34 +92,34 @@ public struct PomodoroView: View {
                             Button {
                                 pomodoroVM.reset()
                             } label: {
-                                Label("Reset", systemImage: "arrow.counterclockwise")
+                                Label(l10n.resetTimer, systemImage: "arrow.counterclockwise")
                                     .font(.system(size: 13, weight: .medium))
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(LunarGlassButtonStyle())
 
                             Button {
                                 pomodoroVM.togglePlay()
                             } label: {
                                 Label(
-                                    pomodoroVM.isRunning ? "Pause" : "Start",
+                                    pomodoroVM.isRunning ? l10n.pauseTimer : l10n.startTimer,
                                     systemImage: pomodoroVM.isRunning ? "pause.fill" : "play.fill"
                                 )
                                 .frame(minWidth: 96)
                             }
-                            .buttonStyle(MonochromeProminentButtonStyle())
+                            .buttonStyle(LunarPrimaryButtonStyle())
 
                             Button {
                                 pomodoroVM.skip()
                             } label: {
-                                Label("Skip", systemImage: "forward.end")
+                                Label(l10n.skipTimer, systemImage: "forward.end")
                                     .font(.system(size: 13, weight: .medium))
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(LunarGlassButtonStyle())
                         }
                     }
                     .padding(LunarTokens.space8)
                     .frame(maxWidth: .infinity)
-                    .lunarGlassCard(cornerRadius: LunarTokens.panelRadius)
+                    .lunarSurfaceCard(cornerRadius: LunarTokens.panelRadius)
                 }
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
@@ -119,6 +128,8 @@ public struct PomodoroView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(p.canvas)
+        .navigationTitle(l10n.focusTimerTitle)
         .overlay(alignment: .top) {
             if showSettingsPanel {
                 HStack {
@@ -148,39 +159,39 @@ public struct PomodoroView: View {
 
     private var timerSettingsPanel: some View {
         let shape = RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous)
-        let fill = colorScheme == .dark ? Color(white: 0.14) : Color(white: 0.98)
+        let p = LunarPalette(for: colorScheme)
 
         return VStack(alignment: .leading, spacing: LunarTokens.space3) {
-            Text("Timer Settings")
+            Text(l10n.focusTimerTitle)
                 .font(.system(size: 13, weight: .semibold))
 
-            Stepper("Focus: \(pomodoroVM.focusMinutes)m", value: $pomodoroVM.focusMinutes, in: 5...90, step: 5)
+            Stepper("\(l10n.modeFocus): \(pomodoroVM.focusMinutes)m", value: $pomodoroVM.focusMinutes, in: 5...90, step: 5)
                 .font(.system(size: 12))
                 .monospacedDigit()
 
-            Stepper("Short Break: \(pomodoroVM.shortBreakMinutes)m", value: $pomodoroVM.shortBreakMinutes, in: 1...30)
+            Stepper("\(l10n.modeShortBreak): \(pomodoroVM.shortBreakMinutes)m", value: $pomodoroVM.shortBreakMinutes, in: 1...30)
                 .font(.system(size: 12))
                 .monospacedDigit()
 
-            Stepper("Long Break: \(pomodoroVM.longBreakMinutes)m", value: $pomodoroVM.longBreakMinutes, in: 5...60, step: 5)
+            Stepper("\(l10n.modeLongBreak): \(pomodoroVM.longBreakMinutes)m", value: $pomodoroVM.longBreakMinutes, in: 5...60, step: 5)
                 .font(.system(size: 12))
                 .monospacedDigit()
 
             Divider()
 
             Group {
-                Toggle("Show timer in menu bar", isOn: $showPomodoroInMenuBar)
-                Toggle("Chime on completion", isOn: $pomodoroVM.soundEnabled)
-                Toggle("Auto-start breaks", isOn: $pomodoroVM.autoStartBreaks)
+                Toggle(l10n.menuBarTimerLabel, isOn: $showPomodoroInMenuBar)
+                Toggle(l10n.soundEffectsLabel, isOn: $pomodoroVM.soundEnabled)
+                Toggle(l10n.isItalian ? "Avvia pause automaticamente" : "Auto-start breaks", isOn: $pomodoroVM.autoStartBreaks)
             }
             .font(.system(size: 12))
             .toggleStyle(MonochromeGlassToggleStyle())
         }
         .padding(LunarTokens.space4)
         .frame(width: 260, alignment: .leading)
-        .background(fill, in: shape)
+        .background(p.raised, in: shape)
         .overlay {
-            shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            shape.strokeBorder(p.hairline, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
