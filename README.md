@@ -102,11 +102,10 @@ Lunar runs inside a single macOS process. `LunarApp` links directly against the 
 lunar/
 ├── LunarApp/             Swift 6 package (UI, ViewModels, KaTeX, Plugins, Audio, CLunarCore)
 ├── rust-core/            Rust staticlib crate (SM-2, SQLite store, stats, C-FFI exports)
-├── scripts/              App icon generation, debug/release bundling, codesigning
-└── .github/workflows/    macOS 15 CI: cargo test, swift test, release .zip packaging
+└── scripts/              App icon generation, debug/release bundling, codesigning
 ```
 
-### Build Modes & CI
+### Build Modes & Local Releases
 
 | Mode | Command | Bundle ID | Database Path |
 | :--- | :--- | :--- | :--- |
@@ -120,4 +119,4 @@ cd rust-core && MACOSX_DEPLOYMENT_TARGET=14.0 cargo test && cargo build --releas
 cd ../LunarApp && swift test
 ```
 
-[`.github/workflows/release.yml`](.github/workflows/release.yml) runs `cargo test`, `swift test`, and release packaging on code changes, and publishes GitHub Releases automatically whenever a `v*` tag is pushed.
+Package and publish releases locally with `./scripts/build_release.sh --zip`, `shasum -a 256`, and `gh release create`.
