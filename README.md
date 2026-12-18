@@ -51,9 +51,9 @@ Lunar is a study environment for macOS featuring flashcards and visual maps, foc
 
 ## Install
 
-### Download `v0.2.0`
+### Download `v0.2.1`
 
-Download `Lunar-0.2.0-macos.zip` from [GitHub Releases](https://github.com/ySimoz/lunar/releases/latest), unzip it, and drag `Lunar.app` to Applications.
+Download `Lunar-0.2.1-macos.zip` from [GitHub Releases](https://github.com/ySimoz/lunar/releases/latest), unzip it, and drag `Lunar.app` to Applications.
 
 > [!NOTE]
 > Release bundles are ad-hoc signed. On first launch, right-click `Lunar.app` and choose **Open** if macOS prompts about an unidentified developer.

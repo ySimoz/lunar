@@ -2,6 +2,16 @@
 
 All notable changes to **Lunar** are documented in this file.
 
+## [0.2.1] - 2026-12-18
+
+- **Search & Focus Dismissal:** Added `SearchFocusController` (native AppKit click-away monitor), `LunarGlassSearchField`, and `.lunarToolbarSearchable` so toolbar and inline search fields dismiss cleanly on outside click, `Esc`, or navigation without disturbing form fields, with `⌘F` focus support.
+- **Expanded Math Symbol Palette:** Expanded the card editor LaTeX symbol popover from 53 templates (5 categories) to 176 atomic symbols across 8 categories with Italian and English names.
+- **Deck-Scoped Import & Export:** Opening Import/Export from a deck now locks the sheet to that deck (`lockedDeckId`), while global menu and Settings entry points keep full deck selection and new-deck creation.
+- **Complete Italian & English Localization:** Localized remaining UI strings across Analytics, Card Stats Inspector, Card Editor, Deck Detail alerts/rename sheets, Transfer Cards, 2D Grapher & snap point labels, Study Session empty state & SM-2 interval predictions, Pomodoro status item accessibility, and locale-aware date formatting.
+- **Navigation & Layout Polish:** Added a toolbar back chevron in Deck Detail, respected `Reduce Motion` on multi-select transitions, disabled card drag while in multi-select mode, added animated `HorizontalFillCapsule` mastery bars, and stabilized Library tile and Sidebar row text layout.
+
+---
+
 ## [0.2.0] - 2026-12-17
 
 ### Architecture & Core
