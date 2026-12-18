@@ -2,6 +2,16 @@
 
 All notable changes to **Lunar** are documented in this file.
 
+## [0.2.2] - 2026-12-18
+
+- **Universal Workspace Undo & Redo (`⌘Z` / `⇧⌘Z`):** Added a persistent SQLite undo/redo stack in `lunar-core` (`begin_undo_group`, `end_undo_group`, `get_undo_state`, `undo`, `redo`) with `WorkspaceUndoController` routing cleanly between native text editors, modal windows, study sessions, and workspace edits (deck/card CRUD, renames, chapter edits, bulk transfers, and imports).
+- **Guided Deck Import & Pre-Import Preview:** Added `DeckImportSheet`, `DeckImportViewModel`, and `preview_import` / `lunar_store_preview_apkg` so importing from the File menu or Library previews detected deck title, description, category, card/duplicate counts, chapters, layers, and tags before import; declared `net.daringfireball.markdown` UTType in `Info.plist`.
+- **Subject-Grouped Library & Drag-and-Drop Reordering:** Grouped Library decks into canonicalized `SubjectSection` blocks with live drag-and-drop reordering of decks within or across subjects and reordering of subject sections (`LibraryDragController`, `UnifiedLibraryDropDelegate`, `Esc` cancel).
+- **Multi-Card Drag-and-Drop & Chapter Management:** Added multi-card drag payloads and drop reordering within/across chapters in Deck Detail, long-press multi-select, inline chapter creation from the empty state, and atomic chapter deletion with undo support.
+- **Interactive Tactile Switches & Surface Polish:** Upgraded toggle switches with click/drag interaction math (`LunarSwitchMetrics`, `LunarSwitchDragMath`) respecting `lunarHapticsEnabled`, refined 1pt hairline borders and ambient elevation on surface cards, and polished Analytics, Card Inspector, and Deck Editor layouts.
+
+---
+
 ## [0.2.1] - 2026-12-18
 
 - **Search & Focus Dismissal:** Added `SearchFocusController` (native AppKit click-away monitor), `LunarGlassSearchField`, and `.lunarToolbarSearchable` so toolbar and inline search fields dismiss cleanly on outside click, `Esc`, or navigation without disturbing form fields, with `⌘F` focus support.

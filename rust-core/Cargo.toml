@@ -1,6 +1,6 @@
 [package]
 name = "lunar_core"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Embedded SQLite + SM-2 + import/export core library for Lunar"
 
