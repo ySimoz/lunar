@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Right-hand `.inspector` (`⌘I`) displaying SRS scheduling metrics and review history
+/// Right-hand card stats sidebar (`⌘I`) displaying SRS scheduling metrics and review history
 /// for the currently selected flashcard.
 public struct CardStatsInspector: View {
     public let card: Flashcard?
@@ -8,7 +8,7 @@ public struct CardStatsInspector: View {
     public var fontSize: String
     public var isEditDisabled: Bool = false
     public let l10n: L10n
-    public let onEdit: (Flashcard) -> Void
+    public let onEdit: ((Flashcard) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
@@ -17,7 +17,7 @@ public struct CardStatsInspector: View {
         fontSize: String = "base",
         isEditDisabled: Bool = false,
         l10n: L10n = L10n(.en),
-        onEdit: @escaping (Flashcard) -> Void
+        onEdit: ((Flashcard) -> Void)? = nil
     ) {
         self.card = card
         self.fontFamily = fontFamily
@@ -48,7 +48,7 @@ public struct CardStatsInspector: View {
                 )
             }
         }
-        .frame(minWidth: 260, idealWidth: 290)
+        .frame(minWidth: 260, idealWidth: 290, maxWidth: .infinity, maxHeight: .infinity)
         .background {
             ZStack {
                 Rectangle().fill(.regularMaterial)
@@ -63,14 +63,16 @@ public struct CardStatsInspector: View {
                 Text(card.cardType.isEmpty ? l10n.cardFallbackTitle : card.cardType)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button(l10n.edit) {
-                    onEdit(card)
+                if let onEdit {
+                    Spacer()
+                    Button(l10n.edit) {
+                        onEdit(card)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isEditDisabled ? Color.secondary.opacity(0.45) : LunarTokens.accent(colorScheme))
+                    .disabled(isEditDisabled)
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isEditDisabled ? Color.secondary.opacity(0.45) : LunarTokens.accent(colorScheme))
-                .disabled(isEditDisabled)
             }
 
             MathView(

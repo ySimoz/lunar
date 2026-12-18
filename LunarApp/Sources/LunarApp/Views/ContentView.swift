@@ -1,5 +1,11 @@
 import SwiftUI
 
+private struct PendingDeckImport: Identifiable {
+    let id = UUID()
+    let format: IOFormat
+    let fileURL: URL
+}
+
 /// Root `NavigationSplitView` shell with embedded Rust backend, borderless Liquid Glass toolbar,
 /// optional plugins routing, and distraction-free study focus stage.
 public struct ContentView: View {
@@ -13,6 +19,7 @@ public struct ContentView: View {
     @State private var isCreatingDeck = false
     @State private var editingDeck: Deck?
     @State private var activeStudyRequest: StudyLaunchRequest?
+    @State private var pendingDeckImport: PendingDeckImport?
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
@@ -58,14 +65,20 @@ public struct ContentView: View {
         }
         .animation(LunarTokens.crossfadeAnimation, value: activeStudyRequest != nil)
         .lunarWindowVibrancy()
+        .background {
+            WorkspaceWindowRegistrationView()
+                .allowsHitTesting(false)
+        }
         .sheet(isPresented: $isCreatingDeck) {
-            DeckEditorSheet(l10n: libraryVM.l10n) { title, description, category, difficulty, chapters in
+            DeckEditorSheet(
+                existingSubjects: libraryVM.existingSubjects,
+                l10n: libraryVM.l10n
+            ) { title, description, category, chapters in
                 Task {
                     if let created = await libraryVM.createDeck(
                         title: title,
                         description: description,
                         category: category,
-                        difficulty: difficulty,
                         chapters: chapters
                     ) {
                         libraryVM.selection = .deck(created.id)
@@ -74,12 +87,15 @@ public struct ContentView: View {
             }
         }
         .sheet(item: $editingDeck) { deck in
-            DeckEditorSheet(existingDeck: deck, l10n: libraryVM.l10n) { title, description, category, difficulty, chapters in
+            DeckEditorSheet(
+                existingDeck: deck,
+                existingSubjects: libraryVM.existingSubjects,
+                l10n: libraryVM.l10n
+            ) { title, description, category, chapters in
                 var updated = deck
                 updated.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 updated.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
                 updated.category = category
-                updated.difficulty = difficulty
                 updated.chapters = chapters
                 Task {
                     await libraryVM.updateDeck(updated)
@@ -102,6 +118,26 @@ public struct ContentView: View {
         .onChange(of: libraryVM.requestedImportExportTab) { _, newValue in
             if newValue == nil {
                 libraryVM.requestedImportExportDeckId = nil
+            }
+        }
+        .onChange(of: libraryVM.requestedDeckImportFormat) { _, format in
+            guard let format else { return }
+            libraryVM.requestedDeckImportFormat = nil
+            DeckImportFilePicker.chooseFile(for: format, l10n: libraryVM.l10n) { url in
+                guard let url else { return }
+                pendingDeckImport = PendingDeckImport(format: format, fileURL: url)
+            }
+        }
+        .sheet(item: $pendingDeckImport) { pending in
+            DeckImportSheet(
+                format: pending.format,
+                fileURL: pending.fileURL,
+                existingSubjects: libraryVM.existingSubjects,
+                client: coreClient,
+                l10n: libraryVM.l10n
+            ) { result in
+                await libraryVM.loadAll()
+                libraryVM.selection = .deck(result.deck.id)
             }
         }
     }
@@ -239,6 +275,27 @@ public struct ContentView: View {
             } else {
                 PluginsWorkspaceView(libraryVM: libraryVM)
             }
+        }
+    }
+}
+
+private struct WorkspaceWindowRegistrationView: NSViewRepresentable {
+    func makeNSView(context: Context) -> WorkspaceWindowHostView {
+        WorkspaceWindowHostView()
+    }
+
+    func updateNSView(_ nsView: WorkspaceWindowHostView, context: Context) {
+        if let window = nsView.window {
+            WorkspaceUndoController.shared.registerWorkspaceWindow(window)
+        }
+    }
+}
+
+private final class WorkspaceWindowHostView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            WorkspaceUndoController.shared.registerWorkspaceWindow(window)
         }
     }
 }

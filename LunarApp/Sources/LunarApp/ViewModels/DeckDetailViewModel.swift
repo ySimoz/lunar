@@ -18,8 +18,6 @@ public struct ChapterGroup: Identifiable, Equatable, Sendable {
 @Observable
 @MainActor
 public final class DeckDetailViewModel {
-    public nonisolated static let uncategorizedChapterTitle = "General"
-
     public var deck: Deck
     public var cards: [Flashcard] = []
     public var filterChapter: String? = nil
@@ -70,6 +68,11 @@ public final class DeckDetailViewModel {
         )
     }
 
+    /// Cards with no chapter topic (e.g. legacy data or flat imports), rendered without a placeholder chapter header.
+    public var ungroupedCards: [Flashcard] {
+        filteredCards.filter { $0.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
     public var selectedCard: Flashcard? {
         guard let selectedCardID else { return nil }
         return cards.first { $0.id == selectedCardID }
@@ -107,8 +110,7 @@ public final class DeckDetailViewModel {
         return cards.filter { card in
             if let chapter, !chapter.isEmpty {
                 let cardChapter = card.topic.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolved = cardChapter.isEmpty ? uncategorizedChapterTitle : cardChapter
-                if resolved != chapter {
+                if cardChapter != chapter {
                     return false
                 }
             }
@@ -137,10 +139,11 @@ public final class DeckDetailViewModel {
         deckChapters: [String],
         includeEmptyDeclaredChapters: Bool = false
     ) -> [ChapterGroup] {
-        let grouped = Dictionary(grouping: cards) { card -> String in
+        let grouped = Dictionary(grouping: cards.compactMap { card -> (String, Flashcard)? in
             let topic = card.topic.trimmingCharacters(in: .whitespacesAndNewlines)
-            return topic.isEmpty ? uncategorizedChapterTitle : topic
-        }
+            guard !topic.isEmpty else { return nil }
+            return (topic, card)
+        }, by: \.0).mapValues { $0.map(\.1) }
 
         var orderedTitles: [String] = []
         var seen = Set<String>()
@@ -154,13 +157,9 @@ public final class DeckDetailViewModel {
         }
 
         let extraTitles = grouped.keys
-            .filter { $0 != uncategorizedChapterTitle && !seen.contains($0) }
+            .filter { !seen.contains($0) }
             .sorted()
         orderedTitles.append(contentsOf: extraTitles)
-
-        if grouped[uncategorizedChapterTitle] != nil && !seen.contains(uncategorizedChapterTitle) {
-            orderedTitles.append(uncategorizedChapterTitle)
-        }
 
         return orderedTitles.compactMap { title in
             let chapterCards = grouped[title] ?? []
@@ -199,6 +198,44 @@ public final class DeckDetailViewModel {
         }
     }
 
+    /// Reconciles local UI state when the deck or card list changes externally (e.g. Undo/Redo).
+    public func reconcileExternalSync(deck: Deck, cards updatedCards: [Flashcard]) {
+        guard self.deck.id == deck.id else {
+            sync(deck: deck, cards: updatedCards)
+            return
+        }
+
+        let previousChapters = Set(
+            Self.chapterGroups(
+                for: self.cards,
+                deckChapters: self.deck.chapters,
+                includeEmptyDeclaredChapters: true
+            ).map(\.title)
+        )
+
+        self.deck = deck
+        self.cards = updatedCards.sorted { $0.order < $1.order }
+
+        let nextChapters = Set(
+            Self.chapterGroups(
+                for: self.cards,
+                deckChapters: deck.chapters,
+                includeEmptyDeclaredChapters: true
+            ).map(\.title)
+        )
+        expandedChapters.formUnion(nextChapters.subtracting(previousChapters))
+
+        let validIDs = Set(self.cards.map(\.id))
+        if let selectedCardID, !validIDs.contains(selectedCardID) {
+            self.selectedCardID = nil
+        }
+        selectedCardIDs.formIntersection(validIDs)
+
+        if let activeFilter = filterChapter, !nextChapters.contains(activeFilter) {
+            filterChapter = nil
+        }
+    }
+
     public func isChapterExpanded(_ title: String) -> Bool {
         expandedChapters.contains(title)
     }
@@ -231,6 +268,12 @@ public final class DeckDetailViewModel {
         } else {
             selectedCardIDs.insert(id)
         }
+    }
+
+    public func beginMultiSelect(selecting id: String) {
+        guard cards.contains(where: { $0.id == id }) else { return }
+        isMultiSelectMode = true
+        selectedCardIDs.insert(id)
     }
 
     // MARK: - API Operations
@@ -287,10 +330,13 @@ public final class DeckDetailViewModel {
                     cards[idx] = saved
                 }
             }
-            let chapterTitle = saved.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? Self.uncategorizedChapterTitle
-                : saved.topic.trimmingCharacters(in: .whitespacesAndNewlines)
-            expandedChapters.insert(chapterTitle)
+            let chapterTitle = saved.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !chapterTitle.isEmpty {
+                if !deck.chapters.contains(chapterTitle) {
+                    deck.chapters.append(chapterTitle)
+                }
+                expandedChapters.insert(chapterTitle)
+            }
             selectedCardID = saved.id
             errorMessage = nil
             return saved
@@ -315,11 +361,25 @@ public final class DeckDetailViewModel {
         }
     }
 
+    private func withUndoGroup<T>(action: String, _ body: () async -> T) async -> T {
+        if let client {
+            try? await client.beginUndoGroup(action: action)
+        }
+        let result = await body()
+        if let client {
+            _ = try? await client.endUndoGroup()
+        }
+        return result
+    }
+
     public func deleteSelectedCards() async {
         let idsToDelete = Array(selectedCardIDs)
         guard !idsToDelete.isEmpty else { return }
-        for id in idsToDelete {
-            await deleteCard(id: id)
+        let actionName = idsToDelete.count == 1 ? "delete_card" : "delete_cards"
+        await withUndoGroup(action: actionName) {
+            for id in idsToDelete {
+                await deleteCard(id: id)
+            }
         }
         isMultiSelectMode = false
         selectedCardIDs.removeAll()
@@ -327,21 +387,29 @@ public final class DeckDetailViewModel {
 
     public func moveSelectedCards(toChapter chapter: String) async {
         guard let client else { return }
+        let trimmedChapter = chapter.trimmingCharacters(in: .whitespacesAndNewlines)
         let idsToMove = selectedCardIDs
-        guard !idsToMove.isEmpty else { return }
+        guard !trimmedChapter.isEmpty, !idsToMove.isEmpty else { return }
 
-        for idx in cards.indices where idsToMove.contains(cards[idx].id) {
-            var updated = cards[idx]
-            updated.topic = chapter == Self.uncategorizedChapterTitle ? "" : chapter
-            do {
-                let saved = try await client.updateCard(id: updated.id, updated)
-                cards[idx] = saved
-            } catch {
-                errorMessage = error.localizedDescription
-                return
+        let didMove = await withUndoGroup(action: "move_cards") {
+            for idx in cards.indices where idsToMove.contains(cards[idx].id) {
+                var updated = cards[idx]
+                updated.topic = trimmedChapter
+                do {
+                    let saved = try await client.updateCard(id: updated.id, updated)
+                    cards[idx] = saved
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return false
+                }
             }
+            return true
         }
-        expandedChapters.insert(chapter)
+        guard didMove else { return }
+        if !deck.chapters.contains(trimmedChapter) {
+            deck.chapters.append(trimmedChapter)
+        }
+        expandedChapters.insert(trimmedChapter)
         isMultiSelectMode = false
         selectedCardIDs.removeAll()
     }
@@ -358,8 +426,7 @@ public final class DeckDetailViewModel {
             .filter { !$0.isEmpty }
         guard !uniqueIds.isEmpty, !targetDeckId.isEmpty else { return nil }
 
-        let trimmedTopic = (targetTopic ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedTopic = trimmedTopic == Self.uncategorizedChapterTitle ? "" : trimmedTopic
+        let normalizedTopic = (targetTopic ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         let movedCount: Int
         if let client {
@@ -367,7 +434,7 @@ public final class DeckDetailViewModel {
                 movedCount = try await client.transferCards(
                     cardIds: uniqueIds,
                     targetDeckId: targetDeckId,
-                    targetTopic: normalizedTopic.isEmpty ? nil : normalizedTopic,
+                    targetTopic: normalizedTopic,
                     targetIndex: targetIndex
                 )
             } catch {
@@ -380,20 +447,36 @@ public final class DeckDetailViewModel {
 
         let movedSet = Set(uniqueIds)
         if targetDeckId == deck.id {
-            if let client, targetIndex != nil {
-                // Reload authoritative deck order when indexed insertion re-sequenced cards on the backend.
+            if let client {
+                // Reload authoritative deck order after backend transfer/re-sequencing.
                 if let refreshed = try? await client.listDeckCards(deckId: deck.id) {
                     cards = refreshed.sorted { $0.order < $1.order }
+                } else {
+                    for idx in cards.indices where movedSet.contains(cards[idx].id) {
+                        cards[idx].topic = normalizedTopic
+                    }
                 }
             } else {
+                var movedBefore = 0
+                if let targetIndex {
+                    let chapterCards = cards.filter {
+                        $0.topic.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedTopic
+                    }
+                    let clampedBefore = min(max(targetIndex, 0), chapterCards.count)
+                    movedBefore = chapterCards.prefix(clampedBefore).filter { movedSet.contains($0.id) }.count
+                }
                 for idx in cards.indices where movedSet.contains(cards[idx].id) {
                     cards[idx].topic = normalizedTopic
                 }
                 if let targetIndex {
-                    let movedCards = cards.filter { movedSet.contains($0.id) }
+                    let cardsById = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, $0) })
+                    let movedCards = uniqueIds.compactMap { cardsById[$0] }
                     var remaining = cards.filter { !movedSet.contains($0.id) }
-                    let chapterIndices = remaining.indices.filter { remaining[$0].topic == normalizedTopic }
-                    let clamped = min(max(targetIndex, 0), chapterIndices.count)
+                    let chapterIndices = remaining.indices.filter {
+                        remaining[$0].topic.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedTopic
+                    }
+                    let adjustedTarget = max(0, targetIndex - movedBefore)
+                    let clamped = min(adjustedTarget, chapterIndices.count)
                     let insertOffset: Int = if chapterIndices.isEmpty {
                         remaining.count
                     } else if clamped >= chapterIndices.count {
@@ -408,11 +491,12 @@ public final class DeckDetailViewModel {
                     cards = remaining
                 }
             }
-            if !normalizedTopic.isEmpty && !deck.chapters.contains(normalizedTopic) {
-                deck.chapters.append(normalizedTopic)
+            if !normalizedTopic.isEmpty {
+                if !deck.chapters.contains(normalizedTopic) {
+                    deck.chapters.append(normalizedTopic)
+                }
+                expandedChapters.insert(normalizedTopic)
             }
-            let expandKey = normalizedTopic.isEmpty ? Self.uncategorizedChapterTitle : normalizedTopic
-            expandedChapters.insert(expandKey)
         } else {
             cards.removeAll { movedSet.contains($0.id) }
             if let selectedCardID, movedSet.contains(selectedCardID) {
@@ -434,7 +518,6 @@ public final class DeckDetailViewModel {
     public func addChapter(_ title: String) async -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              trimmed != Self.uncategorizedChapterTitle,
               !deck.chapters.contains(trimmed)
         else { return false }
 
@@ -442,12 +525,16 @@ public final class DeckDetailViewModel {
         updatedDeck.chapters.append(trimmed)
 
         if let client {
-            do {
-                deck = try await client.updateDeck(id: deck.id, updatedDeck)
-            } catch {
-                errorMessage = error.localizedDescription
-                return false
+            let ok = await withUndoGroup(action: "add_chapter") {
+                do {
+                    deck = try await client.updateDeck(id: deck.id, updatedDeck)
+                    return true
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return false
+                }
             }
+            guard ok else { return false }
         } else {
             deck = updatedDeck
         }
@@ -463,8 +550,6 @@ public final class DeckDetailViewModel {
         let newTrimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !oldTrimmed.isEmpty,
               !newTrimmed.isEmpty,
-              oldTrimmed != Self.uncategorizedChapterTitle,
-              newTrimmed != Self.uncategorizedChapterTitle,
               oldTrimmed != newTrimmed
         else { return false }
 
@@ -482,31 +567,35 @@ public final class DeckDetailViewModel {
         var updatedDeck = deck
         updatedDeck.chapters = updatedChapters
 
-        if let client {
-            do {
-                deck = try await client.updateDeck(id: deck.id, updatedDeck)
-            } catch {
-                errorMessage = error.localizedDescription
-                return false
-            }
-        } else {
-            deck = updatedDeck
-        }
-
-        for idx in cards.indices where cards[idx].topic.trimmingCharacters(in: .whitespacesAndNewlines) == oldTrimmed {
-            var updatedCard = cards[idx]
-            updatedCard.topic = newTrimmed
+        let ok = await withUndoGroup(action: "rename_chapter") {
             if let client {
                 do {
-                    cards[idx] = try await client.updateCard(id: updatedCard.id, updatedCard)
+                    deck = try await client.updateDeck(id: deck.id, updatedDeck)
                 } catch {
                     errorMessage = error.localizedDescription
                     return false
                 }
             } else {
-                cards[idx] = updatedCard
+                deck = updatedDeck
             }
+
+            for idx in cards.indices where cards[idx].topic.trimmingCharacters(in: .whitespacesAndNewlines) == oldTrimmed {
+                var updatedCard = cards[idx]
+                updatedCard.topic = newTrimmed
+                if let client {
+                    do {
+                        cards[idx] = try await client.updateCard(id: updatedCard.id, updatedCard)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                        return false
+                    }
+                } else {
+                    cards[idx] = updatedCard
+                }
+            }
+            return true
         }
+        guard ok else { return false }
 
         if expandedChapters.remove(oldTrimmed) != nil {
             expandedChapters.insert(newTrimmed)
@@ -518,29 +607,29 @@ public final class DeckDetailViewModel {
     }
 
     @discardableResult
-    public func deleteChapter(_ chapter: String, deleteCards: Bool) async -> Bool {
+    public func deleteChapter(_ chapter: String) async -> Bool {
         let trimmed = chapter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != Self.uncategorizedChapterTitle else { return false }
+        guard !trimmed.isEmpty else { return false }
 
         var updatedDeck = deck
         updatedDeck.chapters.removeAll { $0 == trimmed }
 
-        if let client {
-            do {
-                deck = try await client.updateDeck(id: deck.id, updatedDeck)
-            } catch {
-                errorMessage = error.localizedDescription
-                return false
+        let ok = await withUndoGroup(action: "delete_chapter") {
+            if let client {
+                do {
+                    deck = try await client.updateDeck(id: deck.id, updatedDeck)
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return false
+                }
+            } else {
+                deck = updatedDeck
             }
-        } else {
-            deck = updatedDeck
-        }
 
-        let matchingCards = cards.filter {
-            $0.topic.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
-        }
+            let matchingCards = cards.filter {
+                $0.topic.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+            }
 
-        if deleteCards {
             for card in matchingCards {
                 if let client {
                     do {
@@ -556,27 +645,9 @@ public final class DeckDetailViewModel {
                     selectedCardID = nil
                 }
             }
-        } else {
-            var movedAny = false
-            for idx in cards.indices where cards[idx].topic.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
-                var updatedCard = cards[idx]
-                updatedCard.topic = ""
-                if let client {
-                    do {
-                        cards[idx] = try await client.updateCard(id: updatedCard.id, updatedCard)
-                    } catch {
-                        errorMessage = error.localizedDescription
-                        return false
-                    }
-                } else {
-                    cards[idx] = updatedCard
-                }
-                movedAny = true
-            }
-            if movedAny {
-                expandedChapters.insert(Self.uncategorizedChapterTitle)
-            }
+            return true
         }
+        guard ok else { return false }
 
         expandedChapters.remove(trimmed)
         errorMessage = nil
@@ -586,9 +657,16 @@ public final class DeckDetailViewModel {
     /// Reorders cards within a single chapter and persists the full deck card order.
     public func moveCards(inChapter chapterTitle: String, fromOffsets source: IndexSet, toOffset destination: Int) async {
         guard canReorderCards else { return }
-        guard let groupIndex = chapterGroups.firstIndex(where: { $0.title == chapterTitle }) else { return }
-
-        var chapterCards = chapterGroups[groupIndex].cards
+        let trimmedTitle = chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        var chapterCards: [Flashcard]
+        if trimmedTitle.isEmpty {
+            chapterCards = ungroupedCards
+        } else if let group = chapterGroups.first(where: { $0.title == trimmedTitle }) {
+            chapterCards = group.cards
+        } else {
+            return
+        }
+        guard !chapterCards.isEmpty else { return }
         chapterCards.move(fromOffsets: source, toOffset: destination)
 
         let reorderedChapterIDs = chapterCards.map(\.id)
@@ -619,6 +697,139 @@ public final class DeckDetailViewModel {
         } catch {
             cards = previousCards
             errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Drag & Drop Helpers
+
+    public func dragCardIDs(startingFrom cardID: String) -> [String] {
+        if isMultiSelectMode && selectedCardIDs.contains(cardID) {
+            return cards.map(\.id).filter { selectedCardIDs.contains($0) }
+        }
+        return cards.contains(where: { $0.id == cardID }) ? [cardID] : []
+    }
+
+    public nonisolated static func encodeDragPayload(_ cardIDs: [String]) -> String {
+        let unique = Array(NSOrderedSet(array: cardIDs).compactMap { $0 as? String })
+            .filter { !$0.isEmpty }
+        guard !unique.isEmpty else { return "" }
+        if unique.count == 1 {
+            return "card:\(unique[0])"
+        }
+        guard let data = try? JSONEncoder().encode(unique),
+              let json = String(data: data, encoding: .utf8) else {
+            return "card:\(unique[0])"
+        }
+        return "cards:\(json)"
+    }
+
+    public nonisolated static func decodeDragPayload(_ raw: String) -> [String] {
+        if raw.hasPrefix("cards:") {
+            let json = String(raw.dropFirst("cards:".count))
+            guard let data = json.data(using: .utf8),
+                  let ids = try? JSONDecoder().decode([String].self, from: data) else {
+                return []
+            }
+            return Array(NSOrderedSet(array: ids).compactMap { $0 as? String })
+                .filter { !$0.isEmpty }
+        }
+        if raw.hasPrefix("card:") {
+            let id = String(raw.dropFirst("card:".count))
+            return id.isEmpty ? [] : [id]
+        }
+        return []
+    }
+
+    public func isCardDropNoOp(cardIDs: [String], toChapter targetChapter: String, targetIndex: Int?) -> Bool {
+        let idSet = Set(cardIDs)
+        let draggedCards = cards.filter { idSet.contains($0.id) }
+        guard !draggedCards.isEmpty else { return true }
+
+        let normalizedTopic = targetChapter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allInTargetChapter = draggedCards.allSatisfy {
+            $0.topic.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedTopic
+        }
+        if normalizedTopic.isEmpty {
+            guard allInTargetChapter, targetIndex != nil else { return true }
+        }
+
+        guard let targetIndex else {
+            return allInTargetChapter
+        }
+        guard allInTargetChapter else {
+            return false
+        }
+        guard canReorderCards else {
+            return true
+        }
+
+        let currentCards: [Flashcard]
+        if normalizedTopic.isEmpty {
+            currentCards = ungroupedCards
+        } else if let group = chapterGroups.first(where: { $0.title == normalizedTopic }) {
+            currentCards = group.cards
+        } else {
+            return false
+        }
+
+        let currentIDs = currentCards.map(\.id)
+        let clampedDest = min(max(targetIndex, 0), currentIDs.count)
+        let beforeCount = currentIDs.prefix(clampedDest).filter { idSet.contains($0) }.count
+        let draggedInOrder = currentIDs.filter { idSet.contains($0) }
+        var candidate = currentIDs.filter { !idSet.contains($0) }
+        let insertOffset = min(max(0, clampedDest - beforeCount), candidate.count)
+        candidate.insert(contentsOf: draggedInOrder, at: insertOffset)
+        return candidate == currentIDs
+    }
+
+    @discardableResult
+    public func handleCardDrop(cardIDs: [String], toChapter targetChapter: String, targetIndex: Int?) async -> Bool {
+        let validSet = Set(cardIDs)
+        let orderedIDs = cards.map(\.id).filter { validSet.contains($0) }
+        guard !orderedIDs.isEmpty,
+              !isCardDropNoOp(cardIDs: orderedIDs, toChapter: targetChapter, targetIndex: targetIndex)
+        else { return false }
+
+        let normalizedTopic = targetChapter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let orderedSet = Set(orderedIDs)
+        let allInTargetChapter = cards
+            .filter { orderedSet.contains($0.id) }
+            .allSatisfy { $0.topic.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedTopic }
+
+        if allInTargetChapter, let targetIndex {
+            guard canReorderCards else { return false }
+            let currentCards: [Flashcard]
+            if normalizedTopic.isEmpty {
+                currentCards = ungroupedCards
+            } else if let group = chapterGroups.first(where: { $0.title == normalizedTopic }) {
+                currentCards = group.cards
+            } else {
+                return false
+            }
+            let sourceOffsets = IndexSet(currentCards.indices.filter { orderedSet.contains(currentCards[$0].id) })
+            guard !sourceOffsets.isEmpty else { return false }
+
+            let clampedDest = min(max(targetIndex, 0), currentCards.count)
+            await moveCards(
+                inChapter: normalizedTopic,
+                fromOffsets: sourceOffsets,
+                toOffset: clampedDest
+            )
+            guard errorMessage == nil else { return false }
+            selectedCardIDs.subtract(orderedSet)
+            if selectedCardIDs.isEmpty {
+                isMultiSelectMode = false
+            }
+            return true
+        } else {
+            guard !normalizedTopic.isEmpty else { return false }
+            let moved = await transferCards(
+                cardIds: orderedIDs,
+                targetDeckId: deck.id,
+                targetTopic: normalizedTopic,
+                targetIndex: targetIndex
+            )
+            return moved != nil
         }
     }
 }

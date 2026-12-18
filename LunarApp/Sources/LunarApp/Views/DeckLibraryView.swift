@@ -64,7 +64,7 @@ public struct DeckLibraryView: View {
                         LunarSegmentedControl(
                             selection: $showOnlyDue,
                             options: [
-                                (false, l10n.allDisciplines),
+                                (false, l10n.allDecksFilter),
                                 (true, l10n.dueOnly)
                             ]
                         )
@@ -85,27 +85,47 @@ public struct DeckLibraryView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 220)
                 } else {
-                    LazyVGrid(columns: columns, spacing: LunarTokens.space4) {
-                        ForEach(displayedDecks) { deck in
-                            let cards = libraryVM.cards(for: deck.id)
-                            let dueCards = cards.filter { $0.isDue() }
+                    let sections = libraryVM.subjectSections(from: displayedDecks)
+                    VStack(alignment: .leading, spacing: LunarTokens.space6) {
+                        ForEach(sections) { section in
+                            VStack(alignment: .leading, spacing: LunarTokens.space3) {
+                                HStack(spacing: LunarTokens.space2) {
+                                    Image(systemName: "square.stack.3d.up")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(p.textMuted)
 
-                            DeckCardView(
-                                deck: deck,
-                                l10n: l10n,
-                                masteryRatio: libraryVM.masteryRatio(for: deck.id),
-                                masteryPercent: libraryVM.masteryPercent(for: deck.id),
-                                onOpen: {
-                                    LunarHaptics.performSelection(enabled: libraryVM.preferences.hapticsEnabled)
-                                    libraryVM.selection = .deck(deck.id)
-                                },
-                                onStudyDue: dueCards.isEmpty ? nil : {
-                                    onStartStudy(StudyLaunchRequest(deck: deck, cards: dueCards))
-                                },
-                                onStudyAll: cards.isEmpty ? nil : {
-                                    onStartStudy(StudyLaunchRequest(deck: deck, cards: cards))
+                                    Text(l10n.subjectDisplay(section.subject))
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(p.textPrimary)
+                                        .lineLimit(1)
+
+                                    Spacer()
                                 }
-                            )
+
+                                LazyVGrid(columns: columns, spacing: LunarTokens.space4) {
+                                    ForEach(section.decks) { deck in
+                                        let cards = libraryVM.cards(for: deck.id)
+                                        let dueCards = cards.filter { $0.isDue() }
+
+                                        DeckCardView(
+                                            deck: deck,
+                                            l10n: l10n,
+                                            masteryRatio: libraryVM.masteryRatio(for: deck.id),
+                                            masteryPercent: libraryVM.masteryPercent(for: deck.id),
+                                            onOpen: {
+                                                LunarHaptics.performSelection(enabled: libraryVM.preferences.hapticsEnabled)
+                                                libraryVM.selection = .deck(deck.id)
+                                            },
+                                            onStudyDue: dueCards.isEmpty ? nil : {
+                                                onStartStudy(StudyLaunchRequest(deck: deck, cards: dueCards))
+                                            },
+                                            onStudyAll: cards.isEmpty ? nil : {
+                                                onStartStudy(StudyLaunchRequest(deck: deck, cards: cards))
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     .transaction { $0.animation = nil }
@@ -273,7 +293,9 @@ public struct DeckCardView: View {
             MasteryBar(progress: masteryRatio)
 
             HStack {
-                Text("\(l10n.subjectDisplay(deck.category)) · \(l10n.cardsCount(deck.cardCount)) · \(l10n.chaptersCount(deck.chapters.count))")
+                Text(deck.chapters.isEmpty
+                    ? l10n.cardsCount(deck.cardCount)
+                    : "\(l10n.cardsCount(deck.cardCount)) · \(l10n.chaptersCount(deck.chapters.count))")
                     .font(.system(size: 12))
                     .monospacedDigit()
                     .foregroundStyle(p.textMuted)

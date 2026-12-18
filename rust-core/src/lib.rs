@@ -88,6 +88,12 @@ struct StatsPayload {
     days: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BeginUndoGroupPayload {
+    action: String,
+}
+
 fn default_days() -> i64 {
     30
 }
@@ -190,6 +196,10 @@ pub fn handle_call(store: &Store, op: &str, payload_json: &str) -> crate::error:
             let req: ImportRequest = serde_json::from_str(payload_str)?;
             serde_json::to_value(store.import_cards(&req)?)?
         }
+        "preview_import" => {
+            let req: ImportRequest = serde_json::from_str(payload_str)?;
+            serde_json::to_value(crate::io::preview_import(&req)?)?
+        }
         "list_maps" => serde_json::to_value(store.list_concept_maps()?)?,
         "save_map" => {
             let map: ConceptMap = serde_json::from_str(payload_str)?;
@@ -200,6 +210,15 @@ pub fn handle_call(store: &Store, op: &str, payload_json: &str) -> crate::error:
             store.delete_concept_map(&p.id)?;
             json!({ "deleted": true })
         }
+        "begin_undo_group" => {
+            let p: BeginUndoGroupPayload = serde_json::from_str(payload_str)?;
+            store.begin_undo_group(&p.action)?;
+            json!({ "ok": true })
+        }
+        "end_undo_group" => serde_json::to_value(store.end_undo_group()?)?,
+        "get_undo_state" => serde_json::to_value(store.get_undo_state()?)?,
+        "undo" => serde_json::to_value(store.undo()?)?,
+        "redo" => serde_json::to_value(store.redo()?)?,
         unknown => {
             return Err(CoreError::Validation(format!(
                 "unknown lunar-core operation: {unknown}"
@@ -424,6 +443,51 @@ pub unsafe extern "C" fn lunar_store_import_apkg(
         }
         Err(_) => {
             set_err(err_out, "panic in lunar_store_import_apkg");
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn lunar_store_preview_apkg(
+    store: *mut LunarStore,
+    data: *const u8,
+    len: usize,
+    opts_json: *const c_char,
+    err_out: *mut *mut c_char,
+) -> *mut c_char {
+    if !err_out.is_null() {
+        *err_out = ptr::null_mut();
+    }
+    let res = catch_unwind(|| -> Result<String, String> {
+        if store.is_null() {
+            return Err("store pointer is null".to_string());
+        }
+        if data.is_null() || len == 0 {
+            return Err("apkg payload is empty".to_string());
+        }
+        let slice = std::slice::from_raw_parts(data, len);
+        let opts: ApkgImportOptions = if opts_json.is_null() {
+            ApkgImportOptions::default()
+        } else {
+            let raw = read_cstr(opts_json, "opts_json")?;
+            if raw.trim().is_empty() {
+                ApkgImportOptions::default()
+            } else {
+                serde_json::from_str(raw).map_err(|e| e.to_string())?
+            }
+        };
+        let preview = crate::io::preview_apkg_bytes(slice, &opts).map_err(|e| e.to_string())?;
+        serde_json::to_string(&preview).map_err(|e| e.to_string())
+    });
+    match res {
+        Ok(Ok(json_str)) => to_cstring_raw(json_str),
+        Ok(Err(msg)) => {
+            set_err(err_out, &msg);
+            ptr::null_mut()
+        }
+        Err(_) => {
+            set_err(err_out, "panic in lunar_store_preview_apkg");
             ptr::null_mut()
         }
     }

@@ -58,6 +58,7 @@ public final class SearchFocusController {
         if let searchField = active.searchField, searchField.stringValue.isEmpty {
             endEmptyToolbarSearchInteraction(for: searchField, in: window)
         }
+        WorkspaceUndoController.shared.refreshMenuState()
         return true
     }
 
@@ -70,6 +71,7 @@ public final class SearchFocusController {
         if let searchField = active.searchField, searchField.stringValue.isEmpty {
             endEmptyToolbarSearchInteraction(for: searchField, in: target)
         }
+        WorkspaceUndoController.shared.refreshMenuState()
     }
 
     /// Fallback focus trigger for macOS 14 `⌘F` where `.searchFocused` is unavailable.

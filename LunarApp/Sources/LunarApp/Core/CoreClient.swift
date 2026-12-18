@@ -46,11 +46,20 @@ public protocol CoreClientProtocol: Sendable {
     func getPreferences() async throws -> UserPreferences
     func updatePreferences(_ preferences: UserPreferences) async throws -> UserPreferences
     func exportDeck(deckId: String, format: IOFormat) async throws -> ExportResult
+    func previewImport(_ request: ImportRequest) async throws -> ImportPreview
+    func previewAPKG(_ data: Data) async throws -> ImportPreview
     func importCards(_ request: ImportRequest) async throws -> ImportResult
     func importAPKG(
         _ data: Data,
         deckId: String?,
         deckName: String?,
+        skipDuplicates: Bool
+    ) async throws -> ImportResult
+    func importAPKG(
+        _ data: Data,
+        deckId: String?,
+        deckName: String?,
+        category: String?,
         skipDuplicates: Bool
     ) async throws -> ImportResult
     func backupDatabase() async throws -> Data
@@ -66,9 +75,32 @@ public protocol CoreClientProtocol: Sendable {
     func listConceptMaps() async throws -> [ConceptMap]
     func saveConceptMap(_ map: ConceptMap) async throws -> ConceptMap
     func deleteConceptMap(id: String) async throws
+    func beginUndoGroup(action: String) async throws
+    func endUndoGroup() async throws -> UndoState
+    func getUndoState() async throws -> UndoState
+    func undo() async throws -> UndoResult
+    func redo() async throws -> UndoResult
 }
 
 public extension CoreClientProtocol {
+    func previewImport(_ request: ImportRequest) async throws -> ImportPreview {
+        throw CoreClientError.backendError("Preview unsupported")
+    }
+
+    func previewAPKG(_ data: Data) async throws -> ImportPreview {
+        throw CoreClientError.backendError("APKG preview unsupported")
+    }
+
+    func importAPKG(
+        _ data: Data,
+        deckId: String?,
+        deckName: String?,
+        category: String?,
+        skipDuplicates: Bool
+    ) async throws -> ImportResult {
+        try await importAPKG(data, deckId: deckId, deckName: deckName, skipDuplicates: skipDuplicates)
+    }
+
     func undoReview(cardID: String) async throws -> Flashcard {
         throw CoreClientError.backendError("Undo unsupported")
     }
@@ -82,4 +114,34 @@ public extension CoreClientProtocol {
     }
 
     func deleteConceptMap(id: String) async throws {}
+
+    func beginUndoGroup(action: String) async throws {}
+
+    func endUndoGroup() async throws -> UndoState {
+        UndoState()
+    }
+
+    func getUndoState() async throws -> UndoState {
+        UndoState()
+    }
+
+    func undo() async throws -> UndoResult {
+        throw CoreClientError.backendError("Undo unsupported")
+    }
+
+    func redo() async throws -> UndoResult {
+        throw CoreClientError.backendError("Redo unsupported")
+    }
+
+    func withUndoGroup<T: Sendable>(action: String, _ body: @Sendable () async throws -> T) async throws -> T {
+        try await beginUndoGroup(action: action)
+        do {
+            let value = try await body()
+            _ = try await endUndoGroup()
+            return value
+        } catch {
+            _ = try? await endUndoGroup()
+            throw error
+        }
+    }
 }

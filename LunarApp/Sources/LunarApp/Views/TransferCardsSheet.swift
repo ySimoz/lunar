@@ -3,7 +3,6 @@ import SwiftUI
 /// Modal sheet for moving one or more cards to a target deck and chapter (or creating a new chapter).
 public struct TransferCardsSheet: View {
     private enum ChapterChoice: Hashable {
-        case general
         case existing(String)
         case createNew
     }
@@ -15,7 +14,7 @@ public struct TransferCardsSheet: View {
     public let onTransfer: (String, String?) async -> Void
 
     @State private var selectedDeckId: String
-    @State private var chapterChoice: ChapterChoice = .general
+    @State private var chapterChoice: ChapterChoice = .createNew
     @State private var newChapterName: String = ""
     @State private var isSubmitting = false
 
@@ -42,7 +41,7 @@ public struct TransferCardsSheet: View {
            let firstChapter = initialDeck.chapters.first {
             _chapterChoice = State(initialValue: .existing(firstChapter))
         } else {
-            _chapterChoice = State(initialValue: .general)
+            _chapterChoice = State(initialValue: .createNew)
         }
     }
 
@@ -52,8 +51,6 @@ public struct TransferCardsSheet: View {
 
     private var resolvedTopic: String? {
         switch chapterChoice {
-        case .general:
-            return nil
         case .existing(let title):
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -65,16 +62,12 @@ public struct TransferCardsSheet: View {
 
     private var canSubmit: Bool {
         guard !cards.isEmpty, selectedDeck != nil, !isSubmitting else { return false }
-        if case .createNew = chapterChoice {
-            let trimmed = newChapterName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed != DeckDetailViewModel.uncategorizedChapterTitle else {
-                return false
-            }
+        guard let targetTopic = resolvedTopic, !targetTopic.isEmpty else {
+            return false
         }
-        let targetTopicNormalized = resolvedTopic ?? ""
         let allAlreadyAtDestination = cards.allSatisfy { card in
             card.deckId == selectedDeckId
-                && card.topic.trimmingCharacters(in: .whitespacesAndNewlines) == targetTopicNormalized
+                && card.topic.trimmingCharacters(in: .whitespacesAndNewlines) == targetTopic
         }
         return !allAlreadyAtDestination
     }
@@ -106,8 +99,7 @@ public struct TransferCardsSheet: View {
                     LabeledContent(l10n.chapterField) {
                         LunarMenuPicker(
                             selection: $chapterChoice,
-                            options: [(ChapterChoice.general, l10n.uncategorizedChapter)]
-                                + (selectedDeck?.chapters ?? []).map { (ChapterChoice.existing($0), $0) }
+                            options: (selectedDeck?.chapters ?? []).map { (ChapterChoice.existing($0), $0) }
                                 + [(ChapterChoice.createNew, l10n.newChapter)]
                         )
                     }
@@ -160,7 +152,7 @@ public struct TransferCardsSheet: View {
             if let first = selectedDeck?.chapters.first {
                 chapterChoice = .existing(first)
             } else {
-                chapterChoice = .general
+                chapterChoice = .createNew
             }
         }
     }

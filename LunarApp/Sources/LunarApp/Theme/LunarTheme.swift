@@ -22,18 +22,18 @@ public struct LunarPalette: Sendable {
             textPrimary = Color(red: 28 / 255, green: 26 / 255, blue: 23 / 255)      // #1C1A17
             textSecondary = Color(red: 87 / 255, green: 81 / 255, blue: 72 / 255)    // #575148
             textMuted = Color(red: 122 / 255, green: 115 / 255, blue: 104 / 255)     // #7A7368
-            hairline = Color(red: 28 / 255, green: 26 / 255, blue: 23 / 255).opacity(0.065)
+            hairline = Color(red: 28 / 255, green: 26 / 255, blue: 23 / 255).opacity(0.09)
             accent = Color(red: 46 / 255, green: 74 / 255, blue: 107 / 255)         // #2E4A6B
             primaryButtonFill = Color(red: 28 / 255, green: 26 / 255, blue: 23 / 255) // #1C1A17
             primaryButtonInk = Color(red: 252 / 255, green: 251 / 255, blue: 248 / 255)
         } else {
             canvas = Color(red: 17 / 255, green: 18 / 255, blue: 21 / 255)          // #111215
-            surface = Color(red: 23 / 255, green: 25 / 255, blue: 30 / 255)         // #17191E
-            raised = Color(red: 33 / 255, green: 36 / 255, blue: 43 / 255)          // #21242B
+            surface = Color(red: 27 / 255, green: 30 / 255, blue: 36 / 255)         // #1B1E24
+            raised = Color(red: 36 / 255, green: 40 / 255, blue: 49 / 255)          // #242831
             textPrimary = Color(red: 241 / 255, green: 242 / 255, blue: 246 / 255)   // #F1F2F6
             textSecondary = Color(red: 157 / 255, green: 162 / 255, blue: 176 / 255) // #9DA2B0
             textMuted = Color(red: 115 / 255, green: 120 / 255, blue: 135 / 255)     // #737887
-            hairline = Color(red: 241 / 255, green: 242 / 255, blue: 246 / 255).opacity(0.07)
+            hairline = Color(red: 241 / 255, green: 242 / 255, blue: 246 / 255).opacity(0.10)
             accent = Color(red: 155 / 255, green: 184 / 255, blue: 218 / 255)       // #9BB8DA
             primaryButtonFill = Color(red: 236 / 255, green: 238 / 255, blue: 242 / 255) // #ECEEF2
             primaryButtonInk = Color(red: 17 / 255, green: 18 / 255, blue: 21 / 255)
@@ -61,12 +61,13 @@ public enum LunarTokens {
     public static let hoverAnimation: Animation = .easeOut(duration: 0.13)
     public static let unfoldAnimation: Animation = .timingCurve(0.23, 1.0, 0.32, 1.0, duration: 0.28)
     public static let crossfadeAnimation: Animation = .timingCurve(0.23, 1.0, 0.32, 1.0, duration: 0.18)
+    public static let reorderAnimation: Animation = .timingCurve(0.23, 1.0, 0.32, 1.0, duration: 0.22)
 
     public static let neutralHighlight = Color.primary.opacity(0.78)
     public static let neutralTrack = Color.primary.opacity(0.08)
 
     public static func hairlineBorder() -> Color {
-        Color.primary.opacity(0.07)
+        Color.primary.opacity(0.095)
     }
 
     public static func accent(_ scheme: ColorScheme) -> Color {
@@ -108,6 +109,17 @@ public enum LunarHaptics {
     public static func performCommit(enabled: Bool = true) {
         guard enabled else { return }
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+    }
+}
+
+private struct LunarHapticsEnabledKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+public extension EnvironmentValues {
+    var lunarHapticsEnabled: Bool {
+        get { self[LunarHapticsEnabledKey.self] }
+        set { self[LunarHapticsEnabledKey.self] = newValue }
     }
 }
 
@@ -201,7 +213,7 @@ public struct LunarGhostButtonStyle: ButtonStyle {
     }
 }
 
-/// Borderless elevated tonal surface card (no outline boxes; soft ambient lift in light mode).
+/// Elevated tonal surface card with quiet 1pt hairline and soft ambient lift.
 public struct LunarSurfaceCardModifier: ViewModifier {
     public var cornerRadius: CGFloat
     public var isSelected: Bool
@@ -223,19 +235,24 @@ public struct LunarSurfaceCardModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
             .background(
-                isHovered ? p.raised.opacity(colorScheme == .dark ? 0.72 : 0.65) : p.surface,
+                isHovered ? p.raised.opacity(colorScheme == .dark ? 0.85 : 0.72) : p.surface,
                 in: shape
             )
             .overlay {
-                if isSelected {
-                    shape.strokeBorder(p.accent.opacity(0.55), lineWidth: 1.5)
-                        .allowsHitTesting(false)
-                }
+                shape.strokeBorder(
+                    isSelected ? p.accent.opacity(0.55) : p.hairline,
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+                .allowsHitTesting(false)
             }
             .shadow(
-                color: Color.black.opacity(colorScheme == .light ? (isHovered ? 0.08 : 0.04) : (isHovered ? 0.28 : 0.16)),
-                radius: isHovered ? 12 : 8,
-                y: isHovered ? 4 : 2
+                color: Color.black.opacity(
+                    colorScheme == .light
+                        ? (isHovered ? 0.10 : 0.07)
+                        : (isHovered ? 0.26 : 0.18)
+                ),
+                radius: colorScheme == .light ? (isHovered ? 12 : 6) : (isHovered ? 10 : 3),
+                y: colorScheme == .light ? (isHovered ? 4 : 2) : (isHovered ? 4 : 1)
             )
             .animation(LunarTokens.hoverAnimation, value: isHovered)
     }
@@ -551,6 +568,59 @@ public struct MonochromeGlassToggleStyle: ToggleStyle {
     }
 }
 
+public struct LunarSwitchMetrics: Sendable {
+    public let trackWidth: CGFloat
+    public let trackHeight: CGFloat
+    public let inset: CGFloat = 2
+    public let pressedStretch: CGFloat
+
+    public var knobDiameter: CGFloat { trackHeight - inset * 2 }
+    public var activeKnobWidth: CGFloat { knobDiameter + pressedStretch }
+    public var restingTravel: CGFloat { trackWidth - inset * 2 - knobDiameter }
+    public var activeTravel: CGFloat { trackWidth - inset * 2 - activeKnobWidth }
+    public var clickHitBounds: CGRect {
+        CGRect(x: 0, y: 0, width: trackWidth, height: trackHeight).insetBy(dx: -12, dy: -12)
+    }
+
+    public init(compact: Bool) {
+        self.trackWidth = compact ? 34 : 38
+        self.trackHeight = compact ? 18 : 20
+        self.pressedStretch = compact ? 3 : 4
+    }
+
+    public func knobOffsetX(progress: CGFloat, knobWidth: CGFloat) -> CGFloat {
+        let p = min(1, max(0, progress))
+        return inset + p * (trackWidth - inset * 2 - knobWidth)
+    }
+}
+
+public enum LunarSwitchDragMath {
+    public static let dragThreshold: CGFloat = 3
+
+    public static func progress(startIsOn: Bool, translationX: CGFloat, metrics: LunarSwitchMetrics) -> CGFloat {
+        let base: CGFloat = startIsOn ? 1 : 0
+        let travel = max(1, metrics.activeTravel)
+        return min(1, max(0, base + translationX / travel))
+    }
+
+    public static func didCrossDragThreshold(translationX: CGFloat, previouslyDragged: Bool) -> Bool {
+        previouslyDragged || abs(translationX) >= dragThreshold
+    }
+
+    public static func resolveEndState(
+        startIsOn: Bool,
+        hasDragged: Bool,
+        progress: CGFloat,
+        endLocation: CGPoint,
+        metrics: LunarSwitchMetrics
+    ) -> Bool {
+        if hasDragged {
+            return progress >= 0.5
+        }
+        return metrics.clickHitBounds.contains(endLocation) ? !startIsOn : startIsOn
+    }
+}
+
 private struct LunarSwitchRow: View {
     let configuration: ToggleStyleConfiguration
     let compact: Bool
@@ -558,12 +628,43 @@ private struct LunarSwitchRow: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.lunarHapticsEnabled) private var hapticsEnabled
+
+    @State private var isPressed: Bool = false
+    @State private var dragStartIsOn: Bool? = nil
+    @State private var hasDragged: Bool = false
+    @State private var dragProgress: CGFloat? = nil
+    @State private var lastDetentState: Bool? = nil
+
+    private var pressAnimation: Animation? {
+        reduceMotion ? nil : .spring(duration: 0.16, bounce: 0.0)
+    }
+
+    private var settleAnimation: Animation? {
+        reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.0)
+    }
+
+    private var colorAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.16)
+    }
+
+    private func resetInteraction() {
+        isPressed = false
+        dragStartIsOn = nil
+        dragProgress = nil
+        hasDragged = false
+        lastDetentState = nil
+    }
 
     var body: some View {
         let p = LunarPalette(for: colorScheme)
-        let trackW: CGFloat = compact ? 34 : 38
-        let trackH: CGFloat = compact ? 18 : 20
-        let knobSize: CGFloat = trackH - 4
+        let metrics = LunarSwitchMetrics(compact: compact)
+        let isDragging = dragStartIsOn != nil
+        let effectiveProgress: CGFloat = dragProgress ?? (configuration.isOn ? 1 : 0)
+        let visualIsOn: Bool = dragProgress.map { $0 >= 0.5 } ?? configuration.isOn
+        let knobWidth: CGFloat = (isPressed && !reduceMotion) ? metrics.activeKnobWidth : metrics.knobDiameter
+        let knobX: CGFloat = metrics.knobOffsetX(progress: effectiveProgress, knobWidth: knobWidth)
 
         HStack(spacing: LunarTokens.space2) {
             configuration.label
@@ -571,7 +672,7 @@ private struct LunarSwitchRow: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     guard isEnabled else { return }
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(settleAnimation) {
                         configuration.isOn.toggle()
                     }
                 }
@@ -580,27 +681,102 @@ private struct LunarSwitchRow: View {
                 Spacer(minLength: LunarTokens.space3)
             }
 
-            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+            ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(configuration.isOn ? p.primaryButtonFill : p.raised)
-                    .frame(width: trackW, height: trackH)
+                    .fill(visualIsOn ? p.primaryButtonFill : p.raised)
+                    .frame(width: metrics.trackWidth, height: metrics.trackHeight)
+                    .animation(colorAnimation, value: visualIsOn)
 
-                Circle()
-                    .fill(configuration.isOn ? p.primaryButtonInk : p.textMuted)
-                    .frame(width: knobSize, height: knobSize)
-                    .padding(2)
+                Capsule(style: .continuous)
+                    .fill(visualIsOn ? p.primaryButtonInk : p.textMuted)
+                    .animation(colorAnimation, value: visualIsOn)
+                    .frame(width: knobWidth, height: metrics.knobDiameter)
+                    .shadow(
+                        color: colorScheme == .light ? Color.black.opacity(0.12) : .clear,
+                        radius: 1.5,
+                        y: 0.5
+                    )
+                    .offset(x: knobX)
+                    .animation(isDragging ? nil : settleAnimation, value: configuration.isOn)
             }
+            .frame(width: metrics.trackWidth, height: metrics.trackHeight)
             .contentShape(Rectangle().inset(by: -4))
-            .onTapGesture {
-                guard isEnabled else { return }
-                withAnimation(.easeOut(duration: 0.16)) {
-                    configuration.isOn.toggle()
-                }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard isEnabled else { return }
+                        if dragStartIsOn == nil {
+                            dragStartIsOn = configuration.isOn
+                            lastDetentState = configuration.isOn
+                            withAnimation(pressAnimation) {
+                                isPressed = true
+                            }
+                        }
+                        let startIsOn = dragStartIsOn ?? configuration.isOn
+                        let nextHasDragged = LunarSwitchDragMath.didCrossDragThreshold(
+                            translationX: value.translation.width,
+                            previouslyDragged: hasDragged
+                        )
+                        let nextProgress = LunarSwitchDragMath.progress(
+                            startIsOn: startIsOn,
+                            translationX: value.translation.width,
+                            metrics: metrics
+                        )
+                        hasDragged = nextHasDragged
+                        dragProgress = nextProgress
+
+                        let crossedState = nextProgress >= 0.5
+                        if nextHasDragged, let lastDetentState, crossedState != lastDetentState {
+                            self.lastDetentState = crossedState
+                            LunarHaptics.performSelection(enabled: hapticsEnabled)
+                        }
+                    }
+                    .onEnded { value in
+                        guard isEnabled else {
+                            resetInteraction()
+                            return
+                        }
+                        let startIsOn = dragStartIsOn ?? configuration.isOn
+                        let finalProgress = LunarSwitchDragMath.progress(
+                            startIsOn: startIsOn,
+                            translationX: value.translation.width,
+                            metrics: metrics
+                        )
+                        let finalHasDragged = LunarSwitchDragMath.didCrossDragThreshold(
+                            translationX: value.translation.width,
+                            previouslyDragged: hasDragged
+                        )
+                        let targetIsOn = LunarSwitchDragMath.resolveEndState(
+                            startIsOn: startIsOn,
+                            hasDragged: finalHasDragged,
+                            progress: finalProgress,
+                            endLocation: value.location,
+                            metrics: metrics
+                        )
+                        withAnimation(settleAnimation) {
+                            resetInteraction()
+                            if targetIsOn != configuration.isOn {
+                                configuration.isOn = targetIsOn
+                            }
+                        }
+                    }
+            )
+        }
+        .onChange(of: isEnabled) { _, newValue in
+            if !newValue {
+                resetInteraction()
             }
         }
         .opacity(isEnabled ? 1.0 : 0.45)
         .accessibilityElement(children: .combine)
         .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            guard isEnabled else { return }
+            withAnimation(settleAnimation) {
+                configuration.isOn.toggle()
+            }
+        }
     }
 }
 

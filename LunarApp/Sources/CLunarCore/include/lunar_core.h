@@ -18,6 +18,7 @@ char* lunar_store_call(LunarStore* store, const char* op, const char* payload_js
 uint8_t* lunar_store_backup(LunarStore* store, size_t* len_out, char** err_out);
 char* lunar_store_restore(LunarStore* store, const uint8_t* data, size_t len, char** err_out);
 char* lunar_store_import_apkg(LunarStore* store, const uint8_t* data, size_t len, const char* opts_json, char** err_out);
+char* lunar_store_preview_apkg(LunarStore* store, const uint8_t* data, size_t len, const char* opts_json, char** err_out);
 
 void lunar_free_string(char* ptr);
 void lunar_free_bytes(uint8_t* ptr, size_t len);

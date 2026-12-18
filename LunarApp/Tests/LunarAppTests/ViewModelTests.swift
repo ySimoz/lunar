@@ -9,6 +9,7 @@ private actor MockCoreClient: CoreClientProtocol {
     var cards: [Flashcard]
     var preferences: UserPreferences
     var reorderCalls: [(deckId: String, cardIds: [String])] = []
+    var deckReorderCalls: [[String]] = []
     var transferCalls: [TransferCardsRequest] = []
 
     init(decks: [Deck], cards: [Flashcard], preferences: UserPreferences = UserPreferences()) {
@@ -40,6 +41,7 @@ private actor MockCoreClient: CoreClientProtocol {
     }
 
     func reorderDecks(deckIds: [String]) async throws {
+        deckReorderCalls.append(deckIds)
         let byId = Dictionary(uniqueKeysWithValues: decks.map { ($0.id, $0) })
         var reordered = deckIds.compactMap { byId[$0] }
         let seen = Set(reordered.map(\.id))
@@ -156,7 +158,6 @@ struct ViewModelTests {
             title: "Real Analysis",
             description: "Limits and sequences",
             category: "Real Analysis",
-            difficulty: .hard,
             cardCount: 3,
             dueCount: 2,
             chapters: ["Limits", "Sequences"]
@@ -166,7 +167,6 @@ struct ViewModelTests {
             title: "Topology",
             description: "Compactness",
             category: "Topology",
-            difficulty: .master,
             cardCount: 1,
             dueCount: 0,
             chapters: ["Compactness"]
@@ -283,12 +283,12 @@ struct ViewModelTests {
         let deck1Cards = cards.filter { $0.deckId == deck1.id }
         let vm = DeckDetailViewModel(deck: deck1, initialCards: deck1Cards)
 
-        // Chapter grouping follows deck1.chapters ("Limits", "Sequences") then "General"
+        // Chapter grouping follows deck1.chapters ("Limits", "Sequences"); ungrouped cards stay outside chapterGroups
         let groups = vm.chapterGroups
-        #expect(groups.map(\.title) == ["Limits", "Sequences", "General"])
+        #expect(groups.map(\.title) == ["Limits", "Sequences"])
         #expect(groups[0].cards.map(\.id) == ["c2"])
         #expect(groups[1].cards.map(\.id) == ["c1"])
-        #expect(groups[2].cards.map(\.id) == ["c3"])
+        #expect(vm.ungroupedCards.map(\.id) == ["c3"])
 
         vm.filterChapter = "Sequences"
         #expect(vm.filteredCards.map(\.id) == ["c1"])
@@ -362,17 +362,22 @@ struct ViewModelTests {
         #expect(await vm.addChapter("Series") == false)
         #expect(await vm.addChapter("   ") == false)
 
+        // "General" is no longer reserved as a placeholder chapter
+        #expect(await vm.addChapter("General") == true)
+        #expect(await vm.renameChapter(old: "General", new: "Overview") == true)
+        #expect(await vm.deleteChapter("Overview") == true)
+
         // 2. Rename chapter updates deck.chapters and matching cards
         let renamed = await vm.renameChapter(old: "Limits", new: "Continuity")
         #expect(renamed)
         #expect(vm.deck.chapters == ["Continuity", "Sequences", "Series"])
         #expect(vm.cards.first(where: { $0.id == "c2" })?.topic == "Continuity")
 
-        // 3. Delete chapter keeping cards (moves cards to General "")
-        let deletedMove = await vm.deleteChapter("Continuity", deleteCards: false)
-        #expect(deletedMove)
+        // 3. Delete chapter removes the chapter and its cards
+        let deletedChapter = await vm.deleteChapter("Continuity")
+        #expect(deletedChapter)
         #expect(vm.deck.chapters == ["Sequences", "Series"])
-        #expect(vm.cards.first(where: { $0.id == "c2" })?.topic == "")
+        #expect(!vm.cards.contains(where: { $0.id == "c2" }))
 
         // 4. Transfer within same deck to a new chapter
         let sameDeckMoved = await vm.transferCards(cardIds: ["c3"], targetDeckId: "deck-1", targetTopic: "Integrals")
@@ -392,8 +397,8 @@ struct ViewModelTests {
         #expect(transferCalls[1].targetDeckId == "deck-2")
         #expect(transferCalls[1].targetTopic == "Hausdorff")
 
-        // 6. Delete chapter with deleteCards: true removes cards in that chapter
-        let deletedWithCards = await vm.deleteChapter("Integrals", deleteCards: true)
+        // 6. Delete chapter removes cards in that chapter
+        let deletedWithCards = await vm.deleteChapter("Integrals")
         #expect(deletedWithCards)
         #expect(!vm.cards.contains(where: { $0.id == "c3" }))
     }
@@ -423,6 +428,106 @@ struct ViewModelTests {
         #expect(vm.filterChapter == nil)
         #expect(!vm.dueOnly)
         #expect(vm.isChapterExpanded("Compactness"))
+    }
+
+    @Test("DeckDetailViewModel multi-card drag payload, no-op detection, and drop handling")
+    func multiCardDragAndDrop() async {
+        let deck = Deck(id: "deck-1", title: "Algebra", chapters: ["Groups", "Rings"])
+        let cards = [
+            Flashcard(id: "g1", deckId: "deck-1", topic: "Groups", order: 0, cardType: "definition", front: "G1", back: "B1"),
+            Flashcard(id: "g2", deckId: "deck-1", topic: "Groups", order: 1, cardType: "definition", front: "G2", back: "B2"),
+            Flashcard(id: "g3", deckId: "deck-1", topic: "Groups", order: 2, cardType: "definition", front: "G3", back: "B3"),
+            Flashcard(id: "r1", deckId: "deck-1", topic: "Rings", order: 3, cardType: "theorem", front: "R1", back: "B4"),
+            Flashcard(id: "r2", deckId: "deck-1", topic: "Rings", order: 4, cardType: "theorem", front: "R2", back: "B5")
+        ]
+
+        // 1. Payload encode/decode round-trips for single, multiple, and legacy payloads
+        let singleEncoded = DeckDetailViewModel.encodeDragPayload(["g1"])
+        #expect(singleEncoded == "card:g1")
+        #expect(DeckDetailViewModel.decodeDragPayload(singleEncoded) == ["g1"])
+
+        let multiEncoded = DeckDetailViewModel.encodeDragPayload(["g3", "g1"])
+        #expect(multiEncoded.hasPrefix("cards:"))
+        #expect(DeckDetailViewModel.decodeDragPayload(multiEncoded) == ["g3", "g1"])
+        #expect(DeckDetailViewModel.decodeDragPayload("card:legacy-id") == ["legacy-id"])
+        #expect(DeckDetailViewModel.decodeDragPayload("invalid") == [])
+
+        // 2. dragCardIDs resolution across modes
+        let vm = DeckDetailViewModel(deck: deck, initialCards: cards, client: nil)
+        #expect(vm.dragCardIDs(startingFrom: "g2") == ["g2"])
+
+        vm.beginMultiSelect(selecting: "g3")
+        #expect(vm.dragCardIDs(startingFrom: "g3") == ["g3"])
+        #expect(vm.dragCardIDs(startingFrom: "g1") == ["g1"]) // unselected card drags only itself
+
+        vm.toggleCardSelection("g1")
+        #expect(vm.dragCardIDs(startingFrom: "g3") == ["g1", "g3"]) // deck order preserved
+
+        // 3. No-op detection for single, contiguous multi, non-contiguous multi, header, and cross-chapter
+        #expect(vm.isCardDropNoOp(cardIDs: ["g2"], toChapter: "Groups", targetIndex: 1))
+        #expect(vm.isCardDropNoOp(cardIDs: ["g2"], toChapter: "Groups", targetIndex: 2))
+        #expect(!vm.isCardDropNoOp(cardIDs: ["g2"], toChapter: "Groups", targetIndex: 0))
+        #expect(vm.isCardDropNoOp(cardIDs: ["g1", "g2"], toChapter: "Groups", targetIndex: 0))
+        #expect(vm.isCardDropNoOp(cardIDs: ["g1", "g2"], toChapter: "Groups", targetIndex: 2))
+        #expect(!vm.isCardDropNoOp(cardIDs: ["g1", "g3"], toChapter: "Groups", targetIndex: 0)) // gathers non-contiguous
+        #expect(vm.isCardDropNoOp(cardIDs: ["g1", "g3"], toChapter: "Groups", targetIndex: nil)) // header same chapter
+        #expect(!vm.isCardDropNoOp(cardIDs: ["g1", "g3"], toChapter: "Rings", targetIndex: nil)) // cross-chapter
+
+        // 4. Multi-card reorder within same chapter (g1 + g3 dropped after g3 -> [g2, g1, g3])
+        let reordered = await vm.handleCardDrop(cardIDs: ["g1", "g3"], toChapter: "Groups", targetIndex: 3)
+        #expect(reordered)
+        #expect(vm.chapterGroups.first(where: { $0.title == "Groups" })?.cards.map(\.id) == ["g2", "g1", "g3"])
+        #expect(vm.selectedCardIDs.isEmpty)
+        #expect(!vm.isMultiSelectMode)
+
+        // 5. Single selected card in multi-select moves across chapters
+        vm.beginMultiSelect(selecting: "g2")
+        let singleSelectedMoved = await vm.handleCardDrop(cardIDs: vm.dragCardIDs(startingFrom: "g2"), toChapter: "Rings", targetIndex: 1)
+        #expect(singleSelectedMoved)
+        #expect(vm.cards.first(where: { $0.id == "g2" })?.topic == "Rings")
+        #expect(vm.chapterGroups.first(where: { $0.title == "Rings" })?.cards.map(\.id) == ["r1", "g2", "r2"])
+        #expect(!vm.isMultiSelectMode)
+
+        // 6. Multiple selected cards move across chapters with MockCoreClient; empty target rejected; ungrouped card can drop into a chapter
+        let ungroupedCard = Flashcard(id: "u1", deckId: "deck-1", topic: "", order: 5, cardType: "note", front: "U1", back: "BU1")
+        let mock = MockCoreClient(decks: [deck], cards: cards + [ungroupedCard])
+        let mockVM = DeckDetailViewModel(deck: deck, initialCards: cards + [ungroupedCard], client: mock)
+        mockVM.beginMultiSelect(selecting: "g1")
+        mockVM.toggleCardSelection("g3")
+        let movedToRings = await mockVM.handleCardDrop(
+            cardIDs: mockVM.dragCardIDs(startingFrom: "g1"),
+            toChapter: "Rings",
+            targetIndex: nil
+        )
+        #expect(movedToRings)
+        #expect(mockVM.cards.first(where: { $0.id == "g1" })?.topic == "Rings")
+        #expect(mockVM.cards.first(where: { $0.id == "g3" })?.topic == "Rings")
+        #expect(!mockVM.isMultiSelectMode)
+        #expect(mockVM.selectedCardIDs.isEmpty)
+
+        mockVM.beginMultiSelect(selecting: "g1")
+        mockVM.toggleCardSelection("r1")
+        let emptyChapterIDs = mockVM.dragCardIDs(startingFrom: "r1")
+        #expect(mockVM.isCardDropNoOp(cardIDs: emptyChapterIDs, toChapter: "", targetIndex: nil))
+        let movedToEmpty = await mockVM.handleCardDrop(
+            cardIDs: emptyChapterIDs,
+            toChapter: "",
+            targetIndex: nil
+        )
+        #expect(!movedToEmpty)
+        #expect(mockVM.cards.first(where: { $0.id == "g1" })?.topic == "Rings")
+        #expect(mockVM.cards.first(where: { $0.id == "r1" })?.topic == "Rings")
+        #expect(mockVM.isMultiSelectMode)
+
+        mockVM.toggleMultiSelect()
+        let movedUngroupedToRings = await mockVM.handleCardDrop(
+            cardIDs: ["u1"],
+            toChapter: "Rings",
+            targetIndex: nil
+        )
+        #expect(movedUngroupedToRings)
+        #expect(mockVM.cards.first(where: { $0.id == "u1" })?.topic == "Rings")
+        #expect(!mockVM.isMultiSelectMode)
     }
 
     @Test("LibraryViewModel supports renaming, moving/reordering decks, and chapter structure")
@@ -569,5 +674,212 @@ struct ViewModelTests {
         let v2 = CGVector(dx: bottom.x - vertex.x, dy: bottom.y - vertex.y)
         let dot = v1.dx * v2.dx + v1.dy * v2.dy
         #expect(abs(dot) < 1e-6)
+    }
+
+    @Test("LibraryViewModel groups subjects, canonicalizes casing, creates contiguously, and reorders sections and decks")
+    func subjectGroupingAndSectionReordering() async {
+        let math1 = Deck(id: "m1", title: "Calculus", category: "Math")
+        let science1 = Deck(id: "s1", title: "Physics", category: "Science")
+        let math2 = Deck(id: "m2", title: "Linear Algebra", category: "math")
+        let gen = Deck(id: "g1", title: "Misc", category: "")
+
+        let mock = MockCoreClient(decks: [math1, science1, math2, gen], cards: [])
+        let vm = LibraryViewModel(client: mock)
+        await vm.loadAll()
+
+        // Existing subjects preserve first-appearance order and deduplicate case-insensitively
+        #expect(vm.existingSubjects == ["Math", "Science", "General"])
+        #expect(vm.canonicalSubject(for: "  math ") == "Math")
+        #expect(vm.canonicalSubject(for: "Generale") == "General")
+        #expect(vm.canonicalSubject(for: "  ") == "General")
+        #expect(vm.canonicalSubject(for: "History") == "History")
+
+        // subjectSections groups decks by subject in first-appearance order
+        let sections = vm.subjectSections(from: vm.decks)
+        #expect(sections.map(\.subject) == ["Math", "Science", "General"])
+        #expect(sections[0].decks.map(\.id) == ["m1", "m2"])
+        #expect(sections[1].decks.map(\.id) == ["s1"])
+        #expect(sections[2].decks.map(\.id) == ["g1"])
+
+        // Creating a deck with an existing subject inserts contiguously into that section
+        let math3 = await vm.createDeck(
+            title: "Probability",
+            description: "",
+            category: "MATH",
+            chapters: []
+        )
+        #expect(math3?.category == "Math")
+        let afterCreateSections = vm.subjectSections(from: vm.decks)
+        #expect(afterCreateSections[0].decks.map(\.title) == ["Calculus", "Linear Algebra", "Probability"])
+        let mathIndices = vm.decks.enumerated()
+            .filter { LibraryViewModel.subjectKey(for: $0.element.category) == "math" }
+            .map(\.offset)
+        #expect(mathIndices == [0, 1, 2])
+
+        // Creating a deck with a brand-new subject appends a new section
+        let hist1 = await vm.createDeck(
+            title: "Roman History",
+            description: "",
+            category: "History",
+            chapters: []
+        )
+        #expect(hist1?.category == "History")
+        #expect(vm.existingSubjects == ["Math", "Science", "General", "History"])
+
+        // Moving an entire multi-deck section moves all its decks together and persists
+        await vm.moveSubjectSection(fromKey: "math", toKey: "general")
+        #expect(vm.existingSubjects == ["Science", "General", "Math", "History"])
+        #expect(vm.decks.map(\.id) == ["s1", "g1", "m1", "m2", math3!.id, hist1!.id])
+        let persistedAfterSectionMove = await mock.decks.map(\.id)
+        #expect(persistedAfterSectionMove == vm.decks.map(\.id))
+
+        // Within-subject deck reorder only affects that section
+        let prev = vm.applyLocalDeckMoveWithinSubject(deckId: math3!.id, toTargetDeckId: "m1")
+        #expect(prev != nil)
+        #expect(vm.subjectSections(from: vm.decks)[2].decks.map(\.id) == [math3!.id, "m1", "m2"])
+        #expect(vm.existingSubjects == ["Science", "General", "Math", "History"])
+
+        // Cross-subject deck move updates category, inserts at target deck slot, and persists
+        await vm.moveDeck(deckId: "m2", toSubject: "Science", targetDeckId: "s1")
+        #expect(vm.deck(for: "m2")?.category == "Science")
+        let finalSections = vm.subjectSections(from: vm.decks)
+        #expect(finalSections.first(where: { $0.id == "science" })?.decks.map(\.id) == ["m2", "s1"])
+        #expect(finalSections.first(where: { $0.id == "math" })?.decks.map(\.id) == [math3!.id, "m1"])
+        let persistedAfterCrossMove = await mock.decks
+        #expect(persistedAfterCrossMove.first(where: { $0.id == "m2" })?.category == "Science")
+        #expect(persistedAfterCrossMove.map(\.id) == vm.decks.map(\.id))
+    }
+
+    @Test("DeckDetailViewModel beginMultiSelect enters multi-select mode and selects valid cards")
+    func deckDetailBeginMultiSelect() {
+        let (decks, cards) = sampleData()
+        let deck1 = decks[0]
+        let deck1Cards = cards.filter { $0.deckId == deck1.id }
+        let vm = DeckDetailViewModel(deck: deck1, initialCards: deck1Cards)
+
+        vm.beginMultiSelect(selecting: "unknown")
+        #expect(!vm.isMultiSelectMode)
+        #expect(vm.selectedCardIDs.isEmpty)
+
+        vm.beginMultiSelect(selecting: "c1")
+        #expect(vm.isMultiSelectMode)
+        #expect(vm.selectedCardIDs == ["c1"])
+
+        vm.beginMultiSelect(selecting: "c2")
+        #expect(vm.isMultiSelectMode)
+        #expect(vm.selectedCardIDs == ["c1", "c2"])
+
+        vm.toggleCardSelection("c1")
+        #expect(vm.selectedCardIDs == ["c2"])
+
+        vm.toggleMultiSelect()
+        #expect(!vm.isMultiSelectMode)
+        #expect(vm.selectedCardIDs.isEmpty)
+    }
+
+    @Test("LibraryDragController allows re-dragging a deck back to its original slot without oscillation")
+    @MainActor
+    func libraryDragControllerReDragBackWithoutOscillation() async throws {
+        let deckA = Deck(id: "a", title: "Deck A", category: "Math")
+        let deckB = Deck(id: "b", title: "Deck B", category: "Math")
+        let mock = MockCoreClient(decks: [deckA, deckB], cards: [])
+        let vm = LibraryViewModel(client: mock)
+        await vm.loadAll()
+
+        let controller = LibraryDragController()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        // 1 & 2. Dragging A onto B swaps to [B, A], and staying on B without exiting does not oscillate.
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0)
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(0.35))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+
+        // 3. Exiting B unlocks re-dragging back onto B; hovering after cooldown restores [A, B] with zero persists.
+        controller.clearLiveSwapLock(for: deckB.id)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(0.40))
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        #expect(controller.performDeckDrop(targetDeck: deckB, targetSubject: "Math", libraryVM: vm))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        #expect(await mock.deckReorderCalls.isEmpty)
+
+        // Hovering dragged deck's own slot also clears the live swap lock.
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(1.0))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        controller.updateDeckHover(targetDeck: deckA, libraryVM: vm, now: t0.addingTimeInterval(1.05))
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(1.30))
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        controller.cancelDrag(libraryVM: vm)
+
+        // 4. Fast re-drag back: exit B, hover B within 0.12s cooldown, then drop on B restores [A, B] with zero persists.
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(2.0))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        controller.clearLiveSwapLock(for: deckB.id)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(2.05))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        #expect(controller.performDeckDrop(targetDeck: deckB, targetSubject: "Math", libraryVM: vm))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        #expect(await mock.deckReorderCalls.isEmpty)
+
+        // 4b. Mid-animation reversal: after swapping A onto B and exiting B, hovering B at +0.14s reverses immediately.
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(2.5))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        controller.clearLiveSwapLock(for: deckB.id)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(2.64))
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        controller.cancelDrag(libraryVM: vm)
+
+        // 4c. Cancelling drag (outside drop / Esc) restores pre-drag order with zero persists.
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(2.8))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        controller.cancelDrag(libraryVM: vm)
+        #expect(!controller.isAnyDragActive)
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        #expect(await mock.deckReorderCalls.isEmpty)
+
+        // 5. Fast drop without exit keeps [B, A] (does not double-swap back) and persists [B, A].
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(3.0))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        #expect(controller.performDeckDrop(targetDeck: deckB, targetSubject: "Math", libraryVM: vm))
+        for _ in 0..<20 {
+            if await !mock.deckReorderCalls.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        #expect(await mock.deckReorderCalls == [[deckB.id, deckA.id]])
+
+        // 6. Dropping via section container (when dragged tile declines validateDrop) commits [A, B] -> [B, A] -> [A, B].
+        controller.beginDrag(.deck(id: deckB.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckA, libraryVM: vm, now: t0.addingTimeInterval(4.0))
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        #expect(controller.performDeckDrop(targetDeck: nil, targetSubject: "Math", libraryVM: vm))
+        for _ in 0..<20 {
+            if await mock.deckReorderCalls.count >= 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(vm.decks.map(\.id) == [deckA.id, deckB.id])
+        #expect(await mock.deckReorderCalls.last == [deckA.id, deckB.id])
+
+        // 7. Clearing swap lock without a cooldown-blocked hover on deckB does not double-swap back on drop.
+        controller.beginDrag(.deck(id: deckA.id, sourceSubjectKey: "math"), currentDecks: vm.decks, libraryVM: vm)
+        controller.updateDeckHover(targetDeck: deckB, libraryVM: vm, now: t0.addingTimeInterval(5.0))
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        controller.clearLiveSwapLock(for: deckB.id)
+        #expect(controller.performDeckDrop(targetDeck: deckB, targetSubject: "Math", libraryVM: vm))
+        for _ in 0..<20 {
+            if await mock.deckReorderCalls.count >= 3 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(vm.decks.map(\.id) == [deckB.id, deckA.id])
+        #expect(await mock.deckReorderCalls.last == [deckB.id, deckA.id])
     }
 }

@@ -21,15 +21,12 @@ public struct AnalyticsView: View {
     @State private var statsVM: StatsViewModel
     @State private var selectedTab: AnalyticsTab = .overview
     @State private var showInspector = false
-    @State private var editingCard: Flashcard?
     @FocusState private var isCardSearchFocused: Bool
 
-    private let client: (any CoreClientProtocol)?
     @Environment(\.colorScheme) private var colorScheme
 
     public init(libraryVM: LibraryViewModel, client: (any CoreClientProtocol)?) {
         self.libraryVM = libraryVM
-        self.client = client
         _statsVM = State(initialValue: StatsViewModel(client: client))
     }
 
@@ -38,11 +35,100 @@ public struct AnalyticsView: View {
         return libraryVM.allLoadedCards.first { $0.id == id }
     }
 
+    private var tabSelectionBinding: Binding<AnalyticsTab> {
+        Binding(
+            get: { selectedTab },
+            set: { next in
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    if next != .cards {
+                        showInspector = false
+                    }
+                    selectedTab = next
+                }
+            }
+        )
+    }
+
     public var body: some View {
+        HStack(spacing: 0) {
+            mainContent
+
+            if selectedTab == .cards && showInspector {
+                Rectangle()
+                    .fill(LunarTokens.hairline(colorScheme))
+                    .frame(width: 1)
+
+                CardStatsInspector(
+                    card: selectedCard,
+                    fontFamily: libraryVM.preferences.fontFamily,
+                    fontSize: libraryVM.preferences.fontSize,
+                    l10n: libraryVM.l10n
+                )
+                .frame(width: 280)
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .clipped()
+        .background(LunarPalette(for: colorScheme).canvas)
+        .navigationTitle(libraryVM.l10n.navAnalytics)
+        .toolbar {
+            if selectedTab == .cards {
+                #if compiler(>=6.2)
+                if #available(macOS 26.0, *) {
+                    ToolbarSpacer(.flexible)
+                } else {
+                    ToolbarItem(placement: .principal) {
+                        Spacer()
+                    }
+                }
+                #else
+                ToolbarItem(placement: .principal) {
+                    Spacer()
+                }
+                #endif
+
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showInspector.toggle()
+                    } label: {
+                        Label(libraryVM.l10n.inspectorLabel, systemImage: "sidebar.right")
+                    }
+                    .keyboardShortcut("i", modifiers: .command)
+                    .help(libraryVM.l10n.toggleInspectorHelp)
+                }
+            }
+        }
+        .task(id: statsVM.daysWindow) {
+            await statsVM.load()
+        }
+        .onChange(of: libraryVM.libraryRevision) { _, _ in
+            Task { await statsVM.load() }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab != .cards {
+                showInspector = false
+            }
+            isCardSearchFocused = false
+            SearchFocusController.shared.resignSearchFocus()
+        }
+        .background {
+            Button("") {
+                if selectedTab == .cards {
+                    isCardSearchFocused = true
+                }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .hidden()
+        }
+    }
+
+    private var mainContent: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space4) {
             HStack(spacing: LunarTokens.space4) {
                 LunarSegmentedControl(
-                    selection: $selectedTab,
+                    selection: tabSelectionBinding,
                     options: AnalyticsTab.allCases.map { ($0, $0.label(in: libraryVM.l10n)) }
                 )
 
@@ -65,68 +151,7 @@ public struct AnalyticsView: View {
         }
         .padding(LunarTokens.space6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(LunarPalette(for: colorScheme).canvas)
-        .navigationTitle(libraryVM.l10n.navAnalytics)
-        .inspector(isPresented: $showInspector) {
-            CardStatsInspector(
-                card: selectedCard,
-                fontFamily: libraryVM.preferences.fontFamily,
-                fontSize: libraryVM.preferences.fontSize,
-                l10n: libraryVM.l10n
-            ) { card in
-                editingCard = card
-            }
-            .inspectorColumnWidth(min: 260, ideal: 290, max: 360)
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showInspector.toggle()
-                } label: {
-                    Label(libraryVM.l10n.inspectorLabel, systemImage: "sidebar.right")
-                }
-                .keyboardShortcut("i", modifiers: .command)
-                .help(libraryVM.l10n.toggleInspectorHelp)
-            }
-        }
-        .task(id: statsVM.daysWindow) {
-            await statsVM.load()
-        }
-        .onChange(of: libraryVM.libraryRevision) { _, _ in
-            Task { await statsVM.load() }
-        }
-        .onChange(of: selectedTab) { _, _ in
-            isCardSearchFocused = false
-            SearchFocusController.shared.resignSearchFocus()
-        }
-        .background {
-            Button("") {
-                if selectedTab == .cards {
-                    isCardSearchFocused = true
-                }
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .hidden()
-        }
-        .sheet(item: $editingCard) { card in
-            if let deck = libraryVM.deck(for: card.deckId) {
-                CardEditorSheet(
-                    deck: deck,
-                    existingCard: card,
-                    fontFamily: libraryVM.preferences.fontFamily,
-                    fontSize: libraryVM.preferences.fontSize,
-                    l10n: libraryVM.l10n
-                ) { updated in
-                    Task {
-                        if let client {
-                            _ = try? await client.updateCard(id: updated.id, updated)
-                            await libraryVM.loadAll()
-                            await statsVM.load()
-                        }
-                    }
-                }
-            }
-        }
+        .layoutPriority(1)
     }
 
     // MARK: - Overview Layout
@@ -403,8 +428,9 @@ public struct AnalyticsView: View {
             HStack(spacing: LunarTokens.space3) {
                 Text(l10n.isItalian ? "Schede" : "Card Inspector")
                     .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
 
-                Spacer()
+                Spacer(minLength: LunarTokens.space2)
 
                 LunarSegmentedControl(
                     selection: $statsVM.inspectorFilter,
@@ -415,9 +441,10 @@ public struct AnalyticsView: View {
                     text: $statsVM.inspectorSearch,
                     prompt: l10n.searchPlaceholder,
                     externalFocus: $isCardSearchFocused,
-                    width: 220,
+                    width: nil,
                     accessibilityLabel: l10n.filterCardsAccessibility
                 )
+                .frame(minWidth: 140, idealWidth: 200, maxWidth: 220)
             }
 
             if filtered.isEmpty {

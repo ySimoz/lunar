@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Native `FileDocument` wrapper used by `.fileExporter` to save exported decks.
 public struct ExportDocument: FileDocument, Sendable {
     public static var readableContentTypes: [UTType] {
-        [.plainText, .commaSeparatedText, .tabSeparatedText, .json]
+        [IOFormat.markdown.contentType, .plainText, .commaSeparatedText, .tabSeparatedText, .json]
     }
 
     public var text: String
@@ -31,7 +31,6 @@ public struct ExportDocument: FileDocument, Sendable {
 /// or importing cards into an existing or new deck, strictly scoped to the triggered mode.
 public struct ImportExportSheet: View {
     @State private var vm: ImportExportViewModel
-    @State private var isShowingFileExporter = false
     @State private var isShowingFileImporter = false
     @State private var copyResetTask: Task<Void, Never>?
 
@@ -81,26 +80,9 @@ public struct ImportExportSheet: View {
             guard vm.activeTab == .export else { return }
             await vm.loadExportPreview()
         }
-        .fileExporter(
-            isPresented: $isShowingFileExporter,
-            document: ExportDocument(text: vm.exportResult?.content ?? ""),
-            contentType: vm.exportFormat.contentType,
-            defaultFilename: vm.exportResult?.filename ?? "deck.\(vm.exportFormat.fileExtension)"
-        ) { result in
-            if case .failure(let error) = result {
-                vm.exportError = error.localizedDescription
-            }
-        }
         .fileImporter(
             isPresented: $isShowingFileImporter,
-            allowedContentTypes: [
-                .plainText,
-                .commaSeparatedText,
-                .tabSeparatedText,
-                .json,
-                UTType(filenameExtension: "md") ?? .plainText,
-                UTType(filenameExtension: "apkg") ?? .data
-            ],
+            allowedContentTypes: vm.importFormat.allowedImportContentTypes,
             allowsMultipleSelection: false
         ) { result in
             switch result {
@@ -238,7 +220,7 @@ public struct ImportExportSheet: View {
                 .disabled(vm.exportResult == nil)
 
                 Button(l10n.save) {
-                    isShowingFileExporter = true
+                    saveExportToDisk()
                 }
                 .buttonStyle(LunarPrimaryButtonStyle())
                 .disabled(vm.exportResult == nil)
@@ -309,21 +291,24 @@ public struct ImportExportSheet: View {
                     .textFieldStyle(.roundedBorder)
 
                     if vm.importFormat != .apkg {
+                        let existingSubjects = existingImportSubjects
                         HStack(spacing: LunarTokens.space2) {
                             TextField(l10n.subjectField, text: $vm.newDeckCategory, prompt: Text(l10n.subjectPrompt))
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 140)
-                            Menu {
-                                ForEach(l10n.subjectPresets, id: \.key) { preset in
-                                    Button(preset.label) {
-                                        vm.newDeckCategory = preset.key
+                            if !existingSubjects.isEmpty {
+                                Menu {
+                                    ForEach(existingSubjects, id: \.self) { subject in
+                                        Button(l10n.subjectDisplay(subject)) {
+                                            vm.newDeckCategory = subject
+                                        }
                                     }
+                                } label: {
+                                    Text(l10n.subjectDisplay(vm.newDeckCategory))
+                                        .font(.system(size: 12))
                                 }
-                            } label: {
-                                Text(l10n.subjectDisplay(vm.newDeckCategory))
-                                    .font(.system(size: 12))
+                                .buttonStyle(LunarGlassButtonStyle(compact: true))
                             }
-                            .buttonStyle(LunarGlassButtonStyle(compact: true))
                         }
                     }
                 }
@@ -434,6 +419,40 @@ public struct ImportExportSheet: View {
 
             Toggle(l10n.skipDuplicateCards, isOn: $vm.skipDuplicates)
                 .toggleStyle(MonochromeGlassToggleStyle())
+        }
+    }
+
+    private var existingImportSubjects: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for deck in vm.decks {
+            let trimmed = deck.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = LibraryViewModel.subjectKey(for: trimmed)
+            let canonical = key == "general" ? "General" : trimmed
+            if seen.insert(key).inserted {
+                result.append(canonical)
+            }
+        }
+        return result
+    }
+
+    private func saveExportToDisk() {
+        guard let result = vm.exportResult else { return }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.allowedContentTypes = vm.exportFormat.allowedExportContentTypes
+        panel.nameFieldStringValue = result.filename
+        panel.isExtensionHidden = false
+
+        Task {
+            let response = await panel.begin()
+            guard response == .OK, let destinationURL = panel.url else { return }
+            do {
+                try Data(result.content.utf8).write(to: destinationURL, options: .atomic)
+                vm.exportError = nil
+            } catch {
+                vm.exportError = error.localizedDescription
+            }
         }
     }
 

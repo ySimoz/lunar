@@ -158,6 +158,15 @@ public actor RustCoreClient: CoreClientProtocol {
         return try callJSON("export_deck", body: Payload(deckId: deckId, format: format.rawValue))
     }
 
+    public func previewImport(_ request: ImportRequest) async throws -> ImportPreview {
+        try callJSON("preview_import", body: request)
+    }
+
+    public func previewAPKG(_ data: Data) async throws -> ImportPreview {
+        let json = try Self.ffiPreviewAPKG(storePtr: storePtr, data: data)
+        return try decode(ImportPreview.self, from: json)
+    }
+
     public func importCards(_ request: ImportRequest) async throws -> ImportResult {
         try callJSON("import_cards", body: request)
     }
@@ -168,12 +177,34 @@ public actor RustCoreClient: CoreClientProtocol {
         deckName: String? = nil,
         skipDuplicates: Bool = true
     ) async throws -> ImportResult {
+        try await importAPKG(
+            data,
+            deckId: deckId,
+            deckName: deckName,
+            category: nil,
+            skipDuplicates: skipDuplicates
+        )
+    }
+
+    public func importAPKG(
+        _ data: Data,
+        deckId: String? = nil,
+        deckName: String? = nil,
+        category: String? = nil,
+        skipDuplicates: Bool = true
+    ) async throws -> ImportResult {
         struct Opts: Encodable {
             let deckId: String?
             let deckName: String?
+            let category: String?
             let skipDuplicates: Bool
         }
-        let optsData = try encoder.encode(Opts(deckId: deckId, deckName: deckName, skipDuplicates: skipDuplicates))
+        let optsData = try encoder.encode(Opts(
+            deckId: deckId,
+            deckName: deckName,
+            category: category,
+            skipDuplicates: skipDuplicates
+        ))
         guard let optsJSON = String(data: optsData, encoding: .utf8) else {
             throw CoreClientError.invalidPayload
         }
@@ -225,6 +256,27 @@ public actor RustCoreClient: CoreClientProtocol {
     public func deleteConceptMap(id: String) async throws {
         struct Payload: Encodable { let id: String }
         _ = try callRaw("delete_map", body: Payload(id: id))
+    }
+
+    public func beginUndoGroup(action: String) async throws {
+        struct Payload: Encodable { let action: String }
+        _ = try callRaw("begin_undo_group", body: Payload(action: action))
+    }
+
+    public func endUndoGroup() async throws -> UndoState {
+        try callJSON("end_undo_group")
+    }
+
+    public func getUndoState() async throws -> UndoState {
+        try callJSON("get_undo_state")
+    }
+
+    public func undo() async throws -> UndoResult {
+        try callJSON("undo")
+    }
+
+    public func redo() async throws -> UndoResult {
+        try callJSON("redo")
     }
 
     // MARK: - FFI Helpers
@@ -280,6 +332,24 @@ public actor RustCoreClient: CoreClientProtocol {
         }
         guard let json = takeString(resPtr) else {
             throw CoreClientError.backendError("Empty response from import_apkg.")
+        }
+        return json
+    }
+
+    private nonisolated static func ffiPreviewAPKG(
+        storePtr: OpaquePointer,
+        data: Data
+    ) throws -> String {
+        var errPtr: UnsafeMutablePointer<CChar>?
+        let resPtr: UnsafeMutablePointer<CChar>? = data.withUnsafeBytes { rawBuf in
+            let base = rawBuf.bindMemory(to: UInt8.self).baseAddress
+            return lunar_store_preview_apkg(storePtr, base, data.count, nil, &errPtr)
+        }
+        if let err = takeString(errPtr) {
+            throw CoreClientError.backendError(err)
+        }
+        guard let json = takeString(resPtr) else {
+            throw CoreClientError.backendError("Empty response from preview_apkg.")
         }
         return json
     }

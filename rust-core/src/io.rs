@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::error::{CoreError, Result};
 use crate::models::{
     default_difficulty, default_ease, default_interval, default_user_id, ApkgImportOptions,
-    CardLayer, Deck, ExportResult, Flashcard, ImportRequest,
+    CardLayer, Deck, ExportResult, Flashcard, ImportPreview, ImportRequest,
 };
 
 const MAX_APKG_COLLECTION_BYTES: usize = 128 * 1024 * 1024;
@@ -50,6 +50,8 @@ struct ExportBundle {
 
 pub struct ParsedImport {
     pub deck: Option<Deck>,
+    pub detected_title: Option<String>,
+    pub detected_category: Option<String>,
     pub cards: Vec<Flashcard>,
 }
 
@@ -170,15 +172,107 @@ fn export_markdown(deck: &Deck, cards: &[Flashcard]) -> String {
 }
 
 pub fn parse_import(req: &ImportRequest) -> Result<ParsedImport> {
-    if req.content.trim().is_empty() {
+    let clean_content = req.content.trim_start_matches('\u{feff}');
+    if clean_content.trim().is_empty() {
         return Err(CoreError::Validation("import content cannot be empty".to_string()));
     }
-    let fmt = IoFormat::parse(&req.format)?;
+    let normalized_req;
+    let effective_req = if clean_content.len() != req.content.len() {
+        normalized_req = ImportRequest {
+            format: req.format.clone(),
+            content: clean_content.to_string(),
+            target_deck_id: req.target_deck_id.clone(),
+            new_deck_title: req.new_deck_title.clone(),
+            category: req.category.clone(),
+            target_topic: req.target_topic.clone(),
+        };
+        &normalized_req
+    } else {
+        req
+    };
+    let fmt = IoFormat::parse(&effective_req.format)?;
     match fmt {
-        IoFormat::Json => import_json(req),
-        IoFormat::Csv => import_csv(req),
-        IoFormat::Anki => import_anki_tsv(req),
-        IoFormat::Markdown => import_markdown(req),
+        IoFormat::Json => import_json(effective_req),
+        IoFormat::Csv => import_csv(effective_req),
+        IoFormat::Anki => import_anki_tsv(effective_req),
+        IoFormat::Markdown => import_markdown(effective_req),
+    }
+}
+
+pub fn preview_import(req: &ImportRequest) -> Result<ImportPreview> {
+    let preview_req = ImportRequest {
+        format: req.format.clone(),
+        content: req.content.clone(),
+        target_deck_id: None,
+        new_deck_title: None,
+        category: None,
+        target_topic: req.target_topic.clone(),
+    };
+    let parsed = parse_import(&preview_req)?;
+    Ok(build_import_preview(&parsed))
+}
+
+pub fn preview_apkg_bytes(data: &[u8], opts: &ApkgImportOptions) -> Result<ImportPreview> {
+    let preview_opts = ApkgImportOptions {
+        deck_id: None,
+        deck_name: None,
+        skip_duplicates: opts.skip_duplicates,
+        category: None,
+        target_topic: opts.target_topic.clone(),
+    };
+    let parsed = import_apkg_bytes(data, &preview_opts)?;
+    Ok(build_import_preview(&parsed))
+}
+
+fn build_import_preview(parsed: &ParsedImport) -> ImportPreview {
+    let card_count = parsed.cards.len();
+    let mut seen_fronts: HashSet<String> = HashSet::with_capacity(card_count);
+    for card in &parsed.cards {
+        seen_fronts.insert(card.front.trim().to_ascii_lowercase());
+    }
+    let unique_card_count = seen_fronts.len();
+    let duplicate_count = card_count.saturating_sub(unique_card_count);
+
+    let mut chapters: Vec<String> = Vec::new();
+    let mut seen_chapters: HashSet<String> = HashSet::new();
+    if let Some(deck) = &parsed.deck {
+        for ch in &deck.chapters {
+            let trimmed = ch.trim();
+            if !trimmed.is_empty()
+                && trimmed != "__uncategorized__"
+                && seen_chapters.insert(trimmed.to_string())
+            {
+                chapters.push(trimmed.to_string());
+            }
+        }
+    }
+    for card in &parsed.cards {
+        let trimmed = card.topic.trim();
+        if !trimmed.is_empty()
+            && trimmed != "__uncategorized__"
+            && seen_chapters.insert(trimmed.to_string())
+        {
+            chapters.push(trimmed.to_string());
+        }
+    }
+
+    let layered_card_count = parsed.cards.iter().filter(|c| !c.layers.is_empty()).count();
+    let tagged_card_count = parsed.cards.iter().filter(|c| !c.tags.is_empty()).count();
+
+    ImportPreview {
+        detected_deck_title: parsed.detected_title.clone(),
+        detected_description: parsed
+            .deck
+            .as_ref()
+            .map(|d| d.description.clone())
+            .unwrap_or_default(),
+        detected_category: parsed.detected_category.clone(),
+        card_count,
+        unique_card_count,
+        duplicate_count,
+        chapters,
+        layered_card_count,
+        tagged_card_count,
     }
 }
 
@@ -188,6 +282,14 @@ fn import_json(req: &ImportRequest) -> Result<ParsedImport> {
     if bundle.cards.is_empty() {
         return Err(CoreError::Validation("JSON bundle contains no cards".to_string()));
     }
+    let detected_title = {
+        let t = bundle.deck.title.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    let detected_category = {
+        let c = bundle.deck.category.trim();
+        (!c.is_empty()).then(|| c.to_string())
+    };
     let target_deck_id = req.target_deck_id.clone().unwrap_or_default();
     let parsed_deck = if target_deck_id.is_empty() {
         let mut d = bundle.deck;
@@ -231,6 +333,8 @@ fn import_json(req: &ImportRequest) -> Result<ParsedImport> {
     }
     Ok(ParsedImport {
         deck: parsed_deck,
+        detected_title,
+        detected_category,
         cards,
     })
 }
@@ -264,11 +368,26 @@ fn import_csv(req: &ImportRequest) -> Result<ParsedImport> {
     let data_rows = if has_header { &rows[1..] } else { &rows[..] };
     let target_deck_id = req.target_deck_id.clone().unwrap_or_default();
     let mut detected_cat = String::new();
+    let mut detected_title: Option<String> = None;
+    let deck_col_idx = if has_header {
+        ["deck", "decktitle", "deck_title"]
+            .iter()
+            .find_map(|key| col_map.get(*key).copied())
+    } else {
+        None
+    };
     let mut cards = Vec::new();
 
     for row in data_rows {
         if row.iter().all(|c| c.trim().is_empty()) || row.len() < 2 {
             continue;
+        }
+        if detected_title.is_none() {
+            if let Some(idx) = deck_col_idx {
+                if let Some(val) = row.get(idx).map(str::trim).filter(|s| !s.is_empty()) {
+                    detected_title = Some(val.to_string());
+                }
+            }
         }
         let get_col = |name: &str, fallback_idx: usize| -> String {
             if has_header {
@@ -335,19 +454,42 @@ fn import_csv(req: &ImportRequest) -> Result<ParsedImport> {
         return Err(CoreError::Validation("no valid cards found in CSV".to_string()));
     }
 
-    let parsed_deck = build_import_deck(req, detected_cat);
+    let detected_category = (!detected_cat.is_empty()).then(|| detected_cat.clone());
+    let parsed_deck = build_import_deck(req, detected_title.as_deref(), String::new(), detected_cat);
     Ok(ParsedImport {
         deck: parsed_deck,
+        detected_title,
+        detected_category,
         cards,
     })
 }
 
 fn import_anki_tsv(req: &ImportRequest) -> Result<ParsedImport> {
     let target_deck_id = req.target_deck_id.clone().unwrap_or_default();
+    let mut detected_title: Option<String> = None;
     let mut cards = Vec::new();
     for line in req.content.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            if cards.is_empty() && detected_title.is_none() {
+                let lower = trimmed.to_ascii_lowercase();
+                let prefix_len = if lower.starts_with("#deckname:") {
+                    Some("#deckname:".len())
+                } else if lower.starts_with("#deck:") {
+                    Some("#deck:".len())
+                } else {
+                    None
+                };
+                if let Some(len) = prefix_len {
+                    let val = trimmed[len..].trim();
+                    if !val.is_empty() {
+                        detected_title = Some(val.to_string());
+                    }
+                }
+            }
             continue;
         }
         let parts: Vec<&str> = line.split('\t').collect();
@@ -382,8 +524,11 @@ fn import_anki_tsv(req: &ImportRequest) -> Result<ParsedImport> {
         ));
     }
 
+    let parsed_deck = build_import_deck(req, detected_title.as_deref(), String::new(), String::new());
     Ok(ParsedImport {
-        deck: build_import_deck(req, String::new()),
+        deck: parsed_deck,
+        detected_title,
+        detected_category: None,
         cards,
     })
 }
@@ -392,6 +537,8 @@ fn import_markdown(req: &ImportRequest) -> Result<ParsedImport> {
     let target_deck_id = req.target_deck_id.clone().unwrap_or_default();
     let normalized = req.content.replace("\r\n", "\n");
     let blocks: Vec<&str> = normalized.split("\n---\n").collect();
+    let mut detected_title: Option<String> = None;
+    let mut intro_lines: Vec<String> = Vec::new();
     let mut cards = Vec::new();
 
     for block in blocks {
@@ -403,8 +550,14 @@ fn import_markdown(req: &ImportRequest) -> Result<ParsedImport> {
 
         for line in lines {
             let trimmed = line.trim();
-            if trimmed.starts_with("# ") && front.is_empty() && cards.is_empty() {
-                continue;
+            if cards.is_empty() && front.is_empty() {
+                if let Some(rest) = trimmed.strip_prefix("# ") {
+                    let heading = rest.trim();
+                    if detected_title.is_none() && !heading.is_empty() {
+                        detected_title = Some(heading.to_string());
+                    }
+                    continue;
+                }
             }
             if let Some(rest) = trimmed.strip_prefix("## ") {
                 if front.is_empty() {
@@ -427,6 +580,8 @@ fn import_markdown(req: &ImportRequest) -> Result<ParsedImport> {
                 lc.push(line.to_string());
             } else if !front.is_empty() {
                 back_lines.push(line.to_string());
+            } else if cards.is_empty() && detected_title.is_some() && !trimmed.is_empty() {
+                intro_lines.push(trimmed.to_string());
             }
         }
         if let Some((lt, lc)) = cur_layer.take() {
@@ -458,8 +613,17 @@ fn import_markdown(req: &ImportRequest) -> Result<ParsedImport> {
         ));
     }
 
+    let detected_description = intro_lines.join("\n").trim().to_string();
+    let parsed_deck = build_import_deck(
+        req,
+        detected_title.as_deref(),
+        detected_description,
+        String::new(),
+    );
     Ok(ParsedImport {
-        deck: build_import_deck(req, String::new()),
+        deck: parsed_deck,
+        detected_title,
+        detected_category: None,
         cards,
     })
 }
@@ -704,6 +868,9 @@ fn parse_anki_sqlite_file(
         ));
     }
 
+    let resolved_name = resolve_primary_anki_deck_name(&decks_map, &did_counts);
+    let detected_title = (!resolved_name.is_empty()).then_some(resolved_name.clone());
+
     let deck = if target_deck_id.is_empty() {
         let mut title = opts
             .deck_name
@@ -712,7 +879,7 @@ fn parse_anki_sqlite_file(
             .unwrap_or("")
             .to_string();
         if title.is_empty() {
-            title = resolve_primary_anki_deck_name(&decks_map, &did_counts);
+            title = resolved_name;
         }
         if title.is_empty() {
             title = "Imported Anki Deck".to_string();
@@ -741,7 +908,12 @@ fn parse_anki_sqlite_file(
         None
     };
 
-    Ok(ParsedImport { deck, cards })
+    Ok(ParsedImport {
+        deck,
+        detected_title,
+        detected_category: None,
+        cards,
+    })
 }
 
 fn resolve_primary_anki_deck_name(
@@ -825,7 +997,12 @@ fn parse_layers_cell(raw: &str) -> Vec<CardLayer> {
         .collect()
 }
 
-fn build_import_deck(req: &ImportRequest, detected_cat: String) -> Option<Deck> {
+fn build_import_deck(
+    req: &ImportRequest,
+    detected_title: Option<&str>,
+    detected_description: String,
+    detected_cat: String,
+) -> Option<Deck> {
     if req.target_deck_id.as_deref().map(str::trim).unwrap_or("") != "" {
         return None;
     }
@@ -834,6 +1011,7 @@ fn build_import_deck(req: &ImportRequest, detected_cat: String) -> Option<Deck> 
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| detected_title.map(str::trim).filter(|s| !s.is_empty()))
         .unwrap_or("Imported Deck")
         .to_string();
     let category = req
@@ -849,7 +1027,7 @@ fn build_import_deck(req: &ImportRequest, detected_cat: String) -> Option<Deck> 
         id: String::new(),
         user_id: default_user_id(),
         title,
-        description: String::new(),
+        description: detected_description,
         category,
         difficulty: default_difficulty(),
         color: "slate".to_string(),

@@ -11,6 +11,7 @@ final class LunarAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         SearchFocusController.shared.teardown()
+        WorkspaceUndoController.shared.teardown()
         menuBarController.teardown()
     }
 }
@@ -139,6 +140,7 @@ struct LunarApp: App {
     @State private var libraryVM = LibraryViewModel()
     @State private var pomodoroVM = PomodoroViewModel()
     @State private var grapherVM = GrapherViewModel()
+    @State private var undoController = WorkspaceUndoController.shared
     @State private var didScheduleWebKitWarmup = false
 
     init() {
@@ -163,6 +165,7 @@ struct LunarApp: App {
             }
         }
         SearchFocusController.shared.install()
+        WorkspaceUndoController.shared.install(libraryVM: libraryVM)
         NativeMenuLocalizer.shared.apply(language: libraryVM.l10n.lang)
         appDelegate.menuBarController.configure(with: pomodoroVM, l10n: libraryVM.l10n)
 
@@ -191,6 +194,7 @@ struct LunarApp: App {
             )
             .frame(minWidth: 960, minHeight: 620)
             .environment(\.locale, libraryVM.l10n.locale)
+            .environment(\.lunarHapticsEnabled, libraryVM.preferences.hapticsEnabled)
             .task {
                 await bootCoreAndDataIfNeeded()
             }
@@ -198,19 +202,36 @@ struct LunarApp: App {
                 AppLanguage.syncAppleLanguagesPreference(libraryVM.preferences.appLanguage)
                 NativeMenuLocalizer.shared.apply(language: libraryVM.l10n.lang)
                 appDelegate.menuBarController.updateLanguage(libraryVM.l10n)
+                undoController.refreshMenuState()
             }
         }
         .defaultSize(width: 1200, height: 780)
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button(undoController.undoTitle) {
+                    undoController.handleUndo()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!undoController.canUndo)
+
+                Button(undoController.redoTitle) {
+                    undoController.handleRedo()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!undoController.canRedo)
+            }
+
             CommandGroup(after: .newItem) {
                 Divider()
-                Button("\(libraryVM.l10n.importAction)...") {
-                    libraryVM.requestedImportExportDeckId = nil
-                    libraryVM.requestedImportExportTab = .import
+                Menu(libraryVM.l10n.importDeckTitle) {
+                    ForEach(IOFormat.importCases) { format in
+                        Button(format.importMenuLabel) {
+                            libraryVM.requestedDeckImportFormat = format
+                        }
+                    }
                 }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(coreClient == nil)
 
                 Button("\(libraryVM.l10n.exportAction)...") {
@@ -225,6 +246,7 @@ struct LunarApp: App {
         Settings {
             SettingsView(libraryVM: libraryVM, isCoreReady: coreClient != nil)
                 .environment(\.locale, libraryVM.l10n.locale)
+                .environment(\.lunarHapticsEnabled, libraryVM.preferences.hapticsEnabled)
         }
     }
 }

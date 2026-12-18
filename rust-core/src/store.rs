@@ -14,8 +14,8 @@ use crate::models::{
     default_category, default_color, default_difficulty, default_ease, default_interval,
     default_user_id, ActiveSessionState, ApkgImportOptions, CardLayer, ConceptMap, Deck,
     ExportResult, Flashcard, ImportRequest, ImportResult, IntervalPrediction, RestoreCounts,
-    ReviewLog, StatsSummary, StudySessionRecord, TransferCardsRequest, UserPreferences,
-    VALID_DIFFICULTIES,
+    ReviewLog, StatsSummary, StudySessionRecord, TransferCardsRequest, UndoResult, UndoState,
+    UserPreferences, VALID_DIFFICULTIES,
 };
 use crate::srs::{calculate_sm2, is_card_due, predict_interval};
 use crate::stats::compute_stats;
@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS concept_maps (
 "#;
 
 const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
+const MAX_UNDO_DEPTH: usize = 30;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,9 +154,193 @@ struct ReviewPrevState {
     updated_at: String,
 }
 
+#[derive(Debug, Clone)]
+struct StoredDeckRow {
+    id: String,
+    user_id: String,
+    title: String,
+    description: String,
+    category: String,
+    difficulty: String,
+    color: String,
+    chapters_json: String,
+    deck_order: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+struct StoredReviewLogRow {
+    id: i64,
+    card_id: String,
+    timestamp: String,
+    rating: i32,
+    interval_days: i64,
+    duration_ms: Option<i64>,
+    prev_state: String,
+}
+
+#[derive(Debug, Clone)]
+struct StoredCardRow {
+    id: String,
+    deck_id: String,
+    user_id: String,
+    topic: String,
+    card_order: i64,
+    card_type: String,
+    front: String,
+    back: String,
+    explanation: String,
+    difficulty: String,
+    tags_json: String,
+    repetition: i64,
+    interval_days: i64,
+    ease_factor: f64,
+    next_review_date: String,
+    last_reviewed: String,
+    total_reviews: i64,
+    correct_count: i64,
+    incorrect_count: i64,
+    created_at: String,
+    updated_at: String,
+    layers: Vec<CardLayer>,
+    review_logs: Vec<StoredReviewLogRow>,
+}
+
+#[derive(Debug, Clone)]
+enum UndoPrimitive {
+    DeleteDeckById {
+        deck_id: String,
+    },
+    RestoreDeck {
+        deck: StoredDeckRow,
+        cards: Vec<StoredCardRow>,
+        concept_map_ids: Vec<String>,
+    },
+    ReplaceDeckRow {
+        row: StoredDeckRow,
+    },
+    DeleteCardById {
+        card_id: String,
+    },
+    RestoreCard {
+        card: StoredCardRow,
+    },
+    ReplaceCardRow {
+        card: StoredCardRow,
+    },
+    RestoreDeckOrders {
+        rows: Vec<(String, i64, String)>,
+    },
+    RestoreCardLocations {
+        rows: Vec<(String, String, String, i64, String)>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct UndoEntry {
+    action: String,
+    ops: Vec<UndoPrimitive>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingUndoGroup {
+    action: String,
+    ops: Vec<UndoPrimitive>,
+    depth: usize,
+}
+
+#[derive(Default)]
+struct UndoHistory {
+    undo_stack: Vec<UndoEntry>,
+    redo_stack: Vec<UndoEntry>,
+    active_group: Option<PendingUndoGroup>,
+}
+
+impl UndoHistory {
+    fn record(&mut self, default_action: &str, ops: Vec<UndoPrimitive>) {
+        if ops.is_empty() {
+            return;
+        }
+        if let Some(group) = &mut self.active_group {
+            group.ops.extend(ops);
+            return;
+        }
+        self.redo_stack.clear();
+        self.undo_stack.push(UndoEntry {
+            action: default_action.to_string(),
+            ops,
+        });
+        if self.undo_stack.len() > MAX_UNDO_DEPTH {
+            self.undo_stack.remove(0);
+        }
+    }
+
+    fn begin_group(&mut self, action: String) {
+        if let Some(group) = &mut self.active_group {
+            group.depth += 1;
+        } else {
+            self.active_group = Some(PendingUndoGroup {
+                action,
+                ops: Vec::new(),
+                depth: 1,
+            });
+        }
+    }
+
+    fn end_group(&mut self) {
+        let Some(mut group) = self.active_group.take() else {
+            return;
+        };
+        group.depth = group.depth.saturating_sub(1);
+        if group.depth > 0 {
+            self.active_group = Some(group);
+            return;
+        }
+        if !group.ops.is_empty() {
+            self.redo_stack.clear();
+            self.undo_stack.push(UndoEntry {
+                action: group.action,
+                ops: group.ops,
+            });
+            if self.undo_stack.len() > MAX_UNDO_DEPTH {
+                self.undo_stack.remove(0);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.active_group = None;
+    }
+
+    fn state(&self) -> UndoState {
+        if self.active_group.is_some() {
+            return UndoState {
+                can_undo: false,
+                can_redo: false,
+                undo_action: None,
+                redo_action: None,
+            };
+        }
+        UndoState {
+            can_undo: !self.undo_stack.is_empty(),
+            can_redo: !self.redo_stack.is_empty(),
+            undo_action: self.undo_stack.last().map(|e| e.action.clone()),
+            redo_action: self.redo_stack.last().map(|e| e.action.clone()),
+        }
+    }
+}
+
+struct StoreState {
+    conn: Option<Connection>,
+    history: UndoHistory,
+}
+
 pub struct Store {
     db_path: String,
-    conn: Mutex<Option<Connection>>,
+    state: Mutex<StoreState>,
 }
 
 impl Store {
@@ -181,19 +366,30 @@ impl Store {
 
         Ok(Self {
             db_path: trimmed.to_string(),
-            conn: Mutex::new(Some(conn)),
+            state: Mutex::new(StoreState {
+                conn: Some(conn),
+                history: UndoHistory::default(),
+            }),
         })
     }
 
-    fn with_conn<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    fn with_state<T>(
+        &self,
+        f: impl FnOnce(&mut Connection, &mut UndoHistory) -> Result<T>,
+    ) -> Result<T> {
         let mut guard = self
-            .conn
+            .state
             .lock()
             .map_err(|_| CoreError::Conflict("store mutex poisoned".to_string()))?;
-        let conn = guard
+        let StoreState { conn, history } = &mut *guard;
+        let conn = conn
             .as_mut()
             .ok_or_else(|| CoreError::Conflict("store is closed".to_string()))?;
-        f(conn)
+        f(conn, history)
+    }
+
+    fn with_conn<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        self.with_state(|conn, _| f(conn))
     }
 
     // MARK: - Decks
@@ -225,7 +421,7 @@ impl Store {
         deck.updated_at = now;
         deck.chapters = dedupe_nonempty(deck.chapters);
 
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let next_order: i64 = conn
                 .query_row("SELECT COALESCE(MAX(deck_order), -1) + 1 FROM decks", [], |r| r.get(0))
                 .unwrap_or(0);
@@ -247,7 +443,14 @@ impl Store {
                     deck.updated_at
                 ],
             )?;
-            get_deck_conn(conn, &deck.id, Utc::now())
+            let created = get_deck_conn(conn, &deck.id, Utc::now())?;
+            history.record(
+                "create_deck",
+                vec![UndoPrimitive::DeleteDeckById {
+                    deck_id: created.id.clone(),
+                }],
+            );
+            Ok(created)
         })
     }
 
@@ -260,57 +463,99 @@ impl Store {
         deck.difficulty = normalize_difficulty(&deck.difficulty)?;
         deck.chapters = dedupe_nonempty(deck.chapters);
         let now = now_iso();
+        let next_desc = deck.description.trim().to_string();
+        let next_color = if deck.color.is_empty() {
+            "slate".to_string()
+        } else {
+            deck.color.clone()
+        };
 
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
+            let tx = conn.transaction()?;
+            let old_row = read_stored_deck_tx(&tx, id)?;
             let chapters_json = serde_json::to_string(&deck.chapters)?;
-            let changed = conn.execute(
+            let did_change = old_row.title != deck.title
+                || old_row.description != next_desc
+                || old_row.category != deck.category
+                || old_row.difficulty != deck.difficulty
+                || old_row.color != next_color
+                || old_row.chapters_json != chapters_json;
+            tx.execute(
                 "UPDATE decks SET title = ?1, description = ?2, category = ?3, difficulty = ?4, color = ?5, chapters_json = ?6, updated_at = ?7
                  WHERE id = ?8",
                 params![
                     deck.title,
-                    deck.description.trim(),
+                    next_desc,
                     deck.category,
                     deck.difficulty,
-                    if deck.color.is_empty() { "slate" } else { deck.color.as_str() },
+                    next_color,
                     chapters_json,
                     now,
                     id
                 ],
             )?;
-            if changed == 0 {
-                return Err(CoreError::NotFound(format!("deck {id} not found")));
+            let updated = get_deck_conn(&tx, id, Utc::now())?;
+            tx.commit()?;
+            if did_change {
+                history.record("update_deck", vec![UndoPrimitive::ReplaceDeckRow { row: old_row }]);
             }
-            get_deck_conn(conn, id, Utc::now())
+            Ok(updated)
         })
     }
 
     pub fn delete_deck(&self, id: &str) -> Result<()> {
-        self.with_conn(|conn| {
-            let changed = conn.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
-            if changed == 0 {
-                return Err(CoreError::NotFound(format!("deck {id} not found")));
-            }
+        self.with_state(|conn, history| {
+            let tx = conn.transaction()?;
+            let (deck_row, card_rows, concept_map_ids) = snapshot_deck_cascade_tx(&tx, id)?;
+            tx.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
+            tx.commit()?;
+            history.record(
+                "delete_deck",
+                vec![UndoPrimitive::RestoreDeck {
+                    deck: deck_row,
+                    cards: card_rows,
+                    concept_map_ids,
+                }],
+            );
             Ok(())
         })
     }
 
     pub fn reorder_decks(&self, deck_ids: &[String]) -> Result<()> {
+        let deck_ids = dedupe_ids(deck_ids);
         if deck_ids.is_empty() {
             return Err(CoreError::Validation("deckIds cannot be empty".to_string()));
         }
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
             let now = now_iso();
+            let mut old_orders: Vec<(String, i64, String)> = Vec::with_capacity(deck_ids.len());
+            let mut any_changed = false;
             for (idx, did) in deck_ids.iter().enumerate() {
-                let changed = tx.execute(
+                let row = tx
+                    .query_row(
+                        "SELECT deck_order, updated_at FROM decks WHERE id = ?1",
+                        params![did],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .optional()?
+                    .ok_or_else(|| CoreError::NotFound(format!("deck {did} not found")))?;
+                if row.0 != idx as i64 {
+                    any_changed = true;
+                }
+                old_orders.push((did.clone(), row.0, row.1));
+                tx.execute(
                     "UPDATE decks SET deck_order = ?1, updated_at = ?2 WHERE id = ?3",
                     params![idx as i64, now, did],
                 )?;
-                if changed == 0 {
-                    return Err(CoreError::NotFound(format!("deck {did} not found")));
-                }
             }
             tx.commit()?;
+            if any_changed {
+                history.record(
+                    "reorder_decks",
+                    vec![UndoPrimitive::RestoreDeckOrders { rows: old_orders }],
+                );
+            }
             Ok(())
         })
     }
@@ -354,7 +599,7 @@ impl Store {
         }
         card.updated_at = now;
 
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
             require_deck_exists(&tx, &card.deck_id)?;
             let next_order: i64 = tx
@@ -368,9 +613,17 @@ impl Store {
                 card.order = next_order;
             }
             insert_card_tx(&tx, &card)?;
-            ensure_deck_chapter_tx(&tx, &card.deck_id, &card.topic)?;
+            let maybe_old_deck = ensure_deck_chapter_tx(&tx, &card.deck_id, &card.topic)?;
             let created = get_card_tx(&tx, &card.id)?;
             tx.commit()?;
+
+            let mut ops = vec![UndoPrimitive::DeleteCardById {
+                card_id: created.id.clone(),
+            }];
+            if let Some(old_deck) = maybe_old_deck {
+                ops.push(UndoPrimitive::ReplaceDeckRow { row: old_deck });
+            }
+            history.record("create_card", ops);
             Ok(created)
         })
     }
@@ -386,26 +639,49 @@ impl Store {
         card.difficulty = normalize_difficulty(&card.difficulty)?;
         let now = now_iso();
 
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
-            let existing = get_card_tx(&tx, id)?;
+            let existing_row = read_stored_card_tx(&tx, id, false)?;
             let target_deck = if card.deck_id.trim().is_empty() {
-                existing.deck_id
+                existing_row.deck_id.clone()
             } else {
                 card.deck_id.clone()
             };
             require_deck_exists(&tx, &target_deck)?;
+            let next_topic = card.topic.trim().to_string();
+            let next_card_type = card.card_type.trim().to_string();
+            let next_explanation = card.explanation.trim().to_string();
             let tags_json = serde_json::to_string(&card.tags)?;
+            let existing_layers_norm: Vec<(&str, &str)> = existing_row
+                .layers
+                .iter()
+                .map(|l| (l.title.as_str(), l.content.as_str()))
+                .collect();
+            let next_layers_norm: Vec<(&str, &str)> = card
+                .layers
+                .iter()
+                .map(|l| (l.title.trim(), l.content.trim()))
+                .collect();
+            let did_card_change = existing_row.deck_id != target_deck
+                || existing_row.topic != next_topic
+                || existing_row.card_type != next_card_type
+                || existing_row.front != card.front
+                || existing_row.back != card.back
+                || existing_row.explanation != next_explanation
+                || existing_row.difficulty != card.difficulty
+                || existing_row.tags_json != tags_json
+                || existing_layers_norm != next_layers_norm;
+
             tx.execute(
                 "UPDATE cards SET deck_id = ?1, topic = ?2, card_type = ?3, front = ?4, back = ?5,
                  explanation = ?6, difficulty = ?7, tags_json = ?8, updated_at = ?9 WHERE id = ?10",
                 params![
                     target_deck,
-                    card.topic.trim(),
-                    card.card_type.trim(),
+                    next_topic,
+                    next_card_type,
                     card.front,
                     card.back,
-                    card.explanation.trim(),
+                    next_explanation,
                     card.difficulty,
                     tags_json,
                     now,
@@ -413,87 +689,305 @@ impl Store {
                 ],
             )?;
             replace_layers_tx(&tx, id, &card.layers)?;
-            ensure_deck_chapter_tx(&tx, &target_deck, card.topic.trim())?;
+            let maybe_old_deck = ensure_deck_chapter_tx(&tx, &target_deck, &next_topic)?;
             let updated = get_card_tx(&tx, id)?;
             tx.commit()?;
+
+            if did_card_change || maybe_old_deck.is_some() {
+                let mut ops = Vec::new();
+                if did_card_change {
+                    ops.push(UndoPrimitive::ReplaceCardRow { card: existing_row });
+                }
+                if let Some(old_deck) = maybe_old_deck {
+                    ops.push(UndoPrimitive::ReplaceDeckRow { row: old_deck });
+                }
+                history.record("update_card", ops);
+            }
             Ok(updated)
         })
     }
 
     pub fn delete_card(&self, id: &str) -> Result<()> {
-        self.with_conn(|conn| {
-            let changed = conn.execute("DELETE FROM cards WHERE id = ?1", params![id])?;
-            if changed == 0 {
-                return Err(CoreError::NotFound(format!("card {id} not found")));
-            }
+        self.with_state(|conn, history| {
+            let tx = conn.transaction()?;
+            let snapshot = read_stored_card_tx(&tx, id, true)?;
+            tx.execute("DELETE FROM cards WHERE id = ?1", params![id])?;
+            tx.commit()?;
+            history.record("delete_card", vec![UndoPrimitive::RestoreCard { card: snapshot }]);
             Ok(())
         })
     }
 
     pub fn reorder_cards(&self, deck_id: &str, card_ids: &[String]) -> Result<()> {
+        let card_ids = dedupe_ids(card_ids);
         if card_ids.is_empty() {
             return Err(CoreError::Validation("cardIds cannot be empty".to_string()));
         }
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
             require_deck_exists(&tx, deck_id)?;
             let now = now_iso();
+            let mut old_locations: Vec<(String, String, String, i64, String)> =
+                Vec::with_capacity(card_ids.len());
+            let mut any_changed = false;
             for (idx, cid) in card_ids.iter().enumerate() {
-                let changed = tx.execute(
+                let row = tx
+                    .query_row(
+                        "SELECT deck_id, topic, card_order, updated_at FROM cards WHERE id = ?1 AND deck_id = ?2",
+                        params![cid, deck_id],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, i64>(2)?,
+                                r.get::<_, String>(3)?,
+                            ))
+                        },
+                    )
+                    .optional()?
+                    .ok_or_else(|| {
+                        CoreError::Validation(format!(
+                            "card {cid} does not belong to deck {deck_id}"
+                        ))
+                    })?;
+                if row.2 != idx as i64 {
+                    any_changed = true;
+                }
+                old_locations.push((cid.clone(), row.0, row.1, row.2, row.3));
+                tx.execute(
                     "UPDATE cards SET card_order = ?1, updated_at = ?2 WHERE id = ?3 AND deck_id = ?4",
                     params![idx as i64, now, cid, deck_id],
                 )?;
-                if changed == 0 {
-                    return Err(CoreError::Validation(format!(
-                        "card {cid} does not belong to deck {deck_id}"
-                    )));
-                }
             }
             tx.commit()?;
+            if any_changed {
+                history.record(
+                    "reorder_cards",
+                    vec![UndoPrimitive::RestoreCardLocations { rows: old_locations }],
+                );
+            }
             Ok(())
         })
     }
 
     pub fn transfer_cards(&self, req: &TransferCardsRequest) -> Result<usize> {
-        if req.card_ids.is_empty() {
+        let card_ids = dedupe_ids(&req.card_ids);
+        if card_ids.is_empty() {
             return Err(CoreError::Validation("cardIds cannot be empty".to_string()));
         }
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
             require_deck_exists(&tx, &req.target_deck_id)?;
-            let max_order: i64 = tx
-                .query_row(
-                    "SELECT COALESCE(MAX(card_order), -1) + 1 FROM cards WHERE deck_id = ?1",
-                    params![req.target_deck_id],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
-            let base_order = req.target_index.unwrap_or(max_order).max(0);
             let now = now_iso();
             let topic = req.target_topic.as_deref().map(str::trim).unwrap_or("");
             let mut moved = 0usize;
+            let mut old_locations: Vec<(String, String, String, i64, String)> = Vec::new();
+            let mut any_changed = false;
 
-            for (offset, cid) in req.card_ids.iter().enumerate() {
-                let changed = if req.target_topic.is_some() {
-                    tx.execute(
-                        "UPDATE cards SET deck_id = ?1, topic = ?2, card_order = ?3, updated_at = ?4 WHERE id = ?5",
-                        params![req.target_deck_id, topic, base_order + offset as i64, now, cid],
-                    )?
-                } else {
-                    tx.execute(
-                        "UPDATE cards SET deck_id = ?1, card_order = ?2, updated_at = ?3 WHERE id = ?4",
-                        params![req.target_deck_id, base_order + offset as i64, now, cid],
-                    )?
-                };
-                if changed == 0 {
-                    return Err(CoreError::NotFound(format!("card {cid} not found")));
+            if let Some(raw_idx) = req.target_index {
+                let mut moved_rows: Vec<(String, String, String, i64, String)> =
+                    Vec::with_capacity(card_ids.len());
+                for cid in &card_ids {
+                    let row = tx
+                        .query_row(
+                            "SELECT deck_id, topic, card_order, updated_at FROM cards WHERE id = ?1",
+                            params![cid],
+                            |r| {
+                                Ok((
+                                    cid.clone(),
+                                    r.get::<_, String>(0)?,
+                                    r.get::<_, String>(1)?,
+                                    r.get::<_, i64>(2)?,
+                                    r.get::<_, String>(3)?,
+                                ))
+                            },
+                        )
+                        .optional()?
+                        .ok_or_else(|| CoreError::NotFound(format!("card {cid} not found")))?;
+                    moved_rows.push(row);
                 }
-                moved += 1;
+
+                let mut stmt = tx.prepare(
+                    "SELECT id, deck_id, topic, card_order, updated_at
+                     FROM cards WHERE deck_id = ?1 ORDER BY card_order ASC, created_at ASC",
+                )?;
+                let target_deck_rows: Vec<(String, String, String, i64, String)> = stmt
+                    .query_map(params![&req.target_deck_id], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, i64>(3)?,
+                            r.get::<_, String>(4)?,
+                        ))
+                    })?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                drop(stmt);
+
+                let target_topic_opt = req.target_topic.as_deref().map(str::trim);
+                let insert_chapter = target_topic_opt.unwrap_or_else(|| moved_rows[0].2.trim());
+                let moved_set: HashSet<&str> = card_ids.iter().map(String::as_str).collect();
+
+                let desired_idx = raw_idx.max(0) as usize;
+                let mut moved_before = 0usize;
+                let mut chapter_idx = 0usize;
+                for row in &target_deck_rows {
+                    if row.2.trim() == insert_chapter {
+                        if chapter_idx < desired_idx && moved_set.contains(row.0.as_str()) {
+                            moved_before += 1;
+                        }
+                        chapter_idx += 1;
+                    }
+                }
+                let adjusted_idx = desired_idx.saturating_sub(moved_before);
+
+                let remaining: Vec<(String, String, String, i64, String)> = target_deck_rows
+                    .into_iter()
+                    .filter(|row| !moved_set.contains(row.0.as_str()))
+                    .collect();
+
+                let chapter_positions: Vec<usize> = remaining
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, row)| (row.2.trim() == insert_chapter).then_some(idx))
+                    .collect();
+
+                let insert_pos = if chapter_positions.is_empty() {
+                    remaining.len()
+                } else if adjusted_idx >= chapter_positions.len() {
+                    chapter_positions[chapter_positions.len() - 1] + 1
+                } else {
+                    chapter_positions[adjusted_idx]
+                };
+
+                let mut final_sequence: Vec<(String, String, String, i64, String, String)> =
+                    Vec::with_capacity(remaining.len() + moved_rows.len());
+                for row in remaining.iter().take(insert_pos) {
+                    let keep_topic = row.2.clone();
+                    final_sequence.push((
+                        row.0.clone(),
+                        row.1.clone(),
+                        row.2.clone(),
+                        row.3,
+                        row.4.clone(),
+                        keep_topic,
+                    ));
+                }
+                for row in &moved_rows {
+                    let next_topic = target_topic_opt
+                        .map(str::to_string)
+                        .unwrap_or_else(|| row.2.clone());
+                    final_sequence.push((
+                        row.0.clone(),
+                        row.1.clone(),
+                        row.2.clone(),
+                        row.3,
+                        row.4.clone(),
+                        next_topic,
+                    ));
+                }
+                for row in remaining.iter().skip(insert_pos) {
+                    let keep_topic = row.2.clone();
+                    final_sequence.push((
+                        row.0.clone(),
+                        row.1.clone(),
+                        row.2.clone(),
+                        row.3,
+                        row.4.clone(),
+                        keep_topic,
+                    ));
+                }
+
+                for (new_order, (cid, old_deck_id, old_topic, old_order, old_updated_at, new_topic)) in
+                    final_sequence.into_iter().enumerate()
+                {
+                    let new_order_i64 = new_order as i64;
+                    if old_deck_id != req.target_deck_id
+                        || old_topic != new_topic
+                        || old_order != new_order_i64
+                    {
+                        any_changed = true;
+                        old_locations.push((
+                            cid.clone(),
+                            old_deck_id,
+                            old_topic,
+                            old_order,
+                            old_updated_at,
+                        ));
+                        tx.execute(
+                            "UPDATE cards SET deck_id = ?1, topic = ?2, card_order = ?3, updated_at = ?4 WHERE id = ?5",
+                            params![req.target_deck_id, new_topic, new_order_i64, now, cid],
+                        )?;
+                    }
+                }
+                moved = card_ids.len();
+            } else {
+                let max_order: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(card_order), -1) + 1 FROM cards WHERE deck_id = ?1",
+                        params![req.target_deck_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0);
+                let base_order = max_order.max(0);
+                old_locations.reserve(card_ids.len());
+
+                for (offset, cid) in card_ids.iter().enumerate() {
+                    let row = tx
+                        .query_row(
+                            "SELECT deck_id, topic, card_order, updated_at FROM cards WHERE id = ?1",
+                            params![cid],
+                            |r| {
+                                Ok((
+                                    r.get::<_, String>(0)?,
+                                    r.get::<_, String>(1)?,
+                                    r.get::<_, i64>(2)?,
+                                    r.get::<_, String>(3)?,
+                                ))
+                            },
+                        )
+                        .optional()?
+                        .ok_or_else(|| CoreError::NotFound(format!("card {cid} not found")))?;
+                    let next_order = base_order + offset as i64;
+                    let next_topic = if req.target_topic.is_some() {
+                        topic
+                    } else {
+                        row.1.as_str()
+                    };
+                    if row.0 != req.target_deck_id || row.1 != next_topic || row.2 != next_order {
+                        any_changed = true;
+                    }
+                    old_locations.push((cid.clone(), row.0, row.1, row.2, row.3));
+
+                    if req.target_topic.is_some() {
+                        tx.execute(
+                            "UPDATE cards SET deck_id = ?1, topic = ?2, card_order = ?3, updated_at = ?4 WHERE id = ?5",
+                            params![req.target_deck_id, topic, next_order, now, cid],
+                        )?;
+                    } else {
+                        tx.execute(
+                            "UPDATE cards SET deck_id = ?1, card_order = ?2, updated_at = ?3 WHERE id = ?4",
+                            params![req.target_deck_id, next_order, now, cid],
+                        )?;
+                    }
+                    moved += 1;
+                }
             }
-            if !topic.is_empty() {
-                ensure_deck_chapter_tx(&tx, &req.target_deck_id, topic)?;
-            }
+            let maybe_old_deck = if !topic.is_empty() {
+                ensure_deck_chapter_tx(&tx, &req.target_deck_id, topic)?
+            } else {
+                None
+            };
             tx.commit()?;
+            if any_changed || maybe_old_deck.is_some() {
+                let mut ops = vec![UndoPrimitive::RestoreCardLocations {
+                    rows: old_locations,
+                }];
+                if let Some(old_deck) = maybe_old_deck {
+                    ops.push(UndoPrimitive::ReplaceDeckRow { row: old_deck });
+                }
+                history.record("move_cards", ops);
+            }
             Ok(moved)
         })
     }
@@ -507,7 +1001,7 @@ impl Store {
         duration_ms: Option<i64>,
         now: DateTime<Local>,
     ) -> Result<Flashcard> {
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
             let card = get_card_tx(&tx, id)?;
             let sm2 = calculate_sm2(&card, rating, duration_ms, now)?;
@@ -558,6 +1052,7 @@ impl Store {
 
             let updated = get_card_tx(&tx, id)?;
             tx.commit()?;
+            history.clear();
             Ok(updated)
         })
     }
@@ -566,7 +1061,7 @@ impl Store {
         if id.trim().is_empty() {
             return Err(CoreError::Validation("card id cannot be empty".to_string()));
         }
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
             let _ = get_card_tx(&tx, id)?;
 
@@ -607,6 +1102,7 @@ impl Store {
             tx.execute("DELETE FROM review_logs WHERE id = ?1", params![log_id])?;
             let restored = get_card_tx(&tx, id)?;
             tx.commit()?;
+            history.clear();
             Ok(restored)
         })
     }
@@ -944,14 +1440,18 @@ impl Store {
         target_deck_id: Option<&str>,
         skip_duplicates: bool,
     ) -> Result<ImportResult> {
-        self.with_conn(|conn| {
+        self.with_state(|conn, history| {
             let tx = conn.transaction()?;
+            let mut created_new_deck = false;
+            let mut old_existing_deck: Option<StoredDeckRow> = None;
+
             let deck_id = match target_deck_id.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(existing_id) => {
-                    require_deck_exists(&tx, existing_id)?;
+                    old_existing_deck = Some(read_stored_deck_tx(&tx, existing_id)?);
                     existing_id.to_string()
                 }
                 None => {
+                    created_new_deck = true;
                     let mut d = parsed.deck.unwrap_or(Deck {
                         id: String::new(),
                         user_id: default_user_id(),
@@ -973,9 +1473,11 @@ impl Store {
                     let next_order: i64 = tx
                         .query_row("SELECT COALESCE(MAX(deck_order), -1) + 1 FROM decks", [], |r| r.get(0))
                         .unwrap_or(0);
+                    d.chapters = dedupe_nonempty(d.chapters);
+                    let chapters_json = serde_json::to_string(&d.chapters)?;
                     tx.execute(
                         "INSERT INTO decks (id, user_id, title, description, category, difficulty, color, chapters_json, deck_order, created_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '[]', ?8, ?9, ?10)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                         params![
                             d.id,
                             d.user_id,
@@ -984,6 +1486,7 @@ impl Store {
                             normalize_category(&d.category),
                             normalize_difficulty(&d.difficulty)?,
                             d.color,
+                            chapters_json,
                             next_order,
                             d.created_at,
                             d.updated_at
@@ -1023,9 +1526,37 @@ impl Store {
                 inserted_cards.push(card);
             }
 
+            let chapters_changed = if let Some(old_deck) = &old_existing_deck {
+                let updated_row = read_stored_deck_tx(&tx, &deck_id)?;
+                updated_row.chapters_json != old_deck.chapters_json
+            } else {
+                false
+            };
+
             let deck = get_deck_conn(&tx, &deck_id, Utc::now())?;
             let count = inserted_cards.len();
             tx.commit()?;
+
+            if created_new_deck {
+                history.record(
+                    "import_cards",
+                    vec![UndoPrimitive::DeleteDeckById { deck_id }],
+                );
+            } else if !inserted_cards.is_empty() || chapters_changed {
+                let mut ops: Vec<UndoPrimitive> = inserted_cards
+                    .iter()
+                    .map(|c| UndoPrimitive::DeleteCardById {
+                        card_id: c.id.clone(),
+                    })
+                    .collect();
+                if chapters_changed {
+                    if let Some(old_deck) = old_existing_deck {
+                        ops.push(UndoPrimitive::ReplaceDeckRow { row: old_deck });
+                    }
+                }
+                history.record("import_cards", ops);
+            }
+
             Ok(ImportResult {
                 deck,
                 imported_count: count,
@@ -1056,10 +1587,11 @@ impl Store {
         }
 
         let mut guard = self
-            .conn
+            .state
             .lock()
             .map_err(|_| CoreError::Conflict("store mutex poisoned".to_string()))?;
         let old_conn = guard
+            .conn
             .take()
             .ok_or_else(|| CoreError::Conflict("store is closed".to_string()))?;
 
@@ -1076,7 +1608,7 @@ impl Store {
         if has_original {
             if let Err(e) = fs::rename(path, &bak_path) {
                 if let Ok(reopened) = open_live_connection(&self.db_path) {
-                    *guard = Some(reopened);
+                    guard.conn = Some(reopened);
                 }
                 return Err(CoreError::Io(e));
             }
@@ -1084,7 +1616,7 @@ impl Store {
         let _ = fs::remove_file(format!("{}-wal", self.db_path));
         let _ = fs::remove_file(format!("{}-shm", self.db_path));
 
-        let rollback = |cause: CoreError, guard: &mut Option<Connection>| -> CoreError {
+        let rollback = |cause: CoreError, guard: &mut StoreState| -> CoreError {
             let _ = fs::remove_file(&staging_path);
             let _ = fs::remove_file(format!("{}-wal", self.db_path));
             let _ = fs::remove_file(format!("{}-shm", self.db_path));
@@ -1093,7 +1625,7 @@ impl Store {
                 let _ = fs::rename(&bak_path, path);
             }
             if let Ok(orig) = open_live_connection(&self.db_path) {
-                *guard = Some(orig);
+                guard.conn = Some(orig);
             }
             cause
         };
@@ -1129,11 +1661,113 @@ impl Store {
             }
         };
 
-        *guard = Some(new_conn);
+        guard.conn = Some(new_conn);
+        guard.history.clear();
         if has_original {
             let _ = fs::remove_file(&bak_path);
         }
         Ok(RestoreCounts { decks, cards })
+    }
+
+    // MARK: - Universal Workspace Undo / Redo
+
+    pub fn begin_undo_group(&self, action: &str) -> Result<()> {
+        let trimmed = action.trim();
+        let label = if trimmed.is_empty() {
+            "edit"
+        } else {
+            trimmed
+        };
+        self.with_state(|_, history| {
+            history.begin_group(label.to_string());
+            Ok(())
+        })
+    }
+
+    pub fn end_undo_group(&self) -> Result<UndoState> {
+        self.with_state(|_, history| {
+            history.end_group();
+            Ok(history.state())
+        })
+    }
+
+    pub fn get_undo_state(&self) -> Result<UndoState> {
+        self.with_state(|_, history| Ok(history.state()))
+    }
+
+    pub fn undo(&self) -> Result<UndoResult> {
+        self.with_state(|conn, history| {
+            if history.active_group.is_some() {
+                return Err(CoreError::Conflict(
+                    "cannot undo while undo group is open".to_string(),
+                ));
+            }
+            let Some(entry) = history.undo_stack.last().cloned() else {
+                return Err(CoreError::Conflict("nothing to undo".to_string()));
+            };
+            let tx = conn.transaction()?;
+            let mut inverse_ops = Vec::with_capacity(entry.ops.len());
+            let mut restored_deck_id = None;
+            for op in entry.ops.into_iter().rev() {
+                let (inv, maybe_deck) = apply_primitive_tx(&tx, op)?;
+                if maybe_deck.is_some() {
+                    restored_deck_id = maybe_deck;
+                }
+                inverse_ops.push(inv);
+            }
+            tx.commit()?;
+
+            let _ = history.undo_stack.pop();
+            let action = entry.action.clone();
+            history.redo_stack.push(UndoEntry {
+                action: entry.action,
+                ops: inverse_ops,
+            });
+            Ok(UndoResult {
+                action,
+                restored_deck_id,
+                state: history.state(),
+            })
+        })
+    }
+
+    pub fn redo(&self) -> Result<UndoResult> {
+        self.with_state(|conn, history| {
+            if history.active_group.is_some() {
+                return Err(CoreError::Conflict(
+                    "cannot redo while undo group is open".to_string(),
+                ));
+            }
+            let Some(entry) = history.redo_stack.last().cloned() else {
+                return Err(CoreError::Conflict("nothing to redo".to_string()));
+            };
+            let tx = conn.transaction()?;
+            let mut inverse_ops = Vec::with_capacity(entry.ops.len());
+            let mut restored_deck_id = None;
+            for op in entry.ops.into_iter().rev() {
+                let (inv, maybe_deck) = apply_primitive_tx(&tx, op)?;
+                if maybe_deck.is_some() {
+                    restored_deck_id = maybe_deck;
+                }
+                inverse_ops.push(inv);
+            }
+            tx.commit()?;
+
+            let _ = history.redo_stack.pop();
+            let action = entry.action.clone();
+            history.undo_stack.push(UndoEntry {
+                action: entry.action,
+                ops: inverse_ops,
+            });
+            if history.undo_stack.len() > MAX_UNDO_DEPTH {
+                history.undo_stack.remove(0);
+            }
+            Ok(UndoResult {
+                action,
+                restored_deck_id,
+                state: history.state(),
+            })
+        })
     }
 }
 
@@ -1495,25 +2129,361 @@ fn require_deck_exists(conn: &Connection, deck_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn ensure_deck_chapter_tx(conn: &Connection, deck_id: &str, topic: &str) -> Result<()> {
+fn ensure_deck_chapter_tx(
+    conn: &Connection,
+    deck_id: &str,
+    topic: &str,
+) -> Result<Option<StoredDeckRow>> {
     let t = topic.trim();
     if t.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let raw: String = conn.query_row(
-        "SELECT chapters_json FROM decks WHERE id = ?1",
-        params![deck_id],
-        |r| r.get(0),
-    )?;
-    let mut chapters: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    let old_row = read_stored_deck_tx(conn, deck_id)?;
+    let mut chapters: Vec<String> = serde_json::from_str(&old_row.chapters_json).unwrap_or_default();
     if !chapters.iter().any(|c| c == t) {
         chapters.push(t.to_string());
         conn.execute(
             "UPDATE decks SET chapters_json = ?1 WHERE id = ?2",
             params![serde_json::to_string(&chapters)?, deck_id],
         )?;
+        return Ok(Some(old_row));
+    }
+    Ok(None)
+}
+
+fn read_stored_deck_tx(conn: &Connection, deck_id: &str) -> Result<StoredDeckRow> {
+    conn.query_row(
+        "SELECT id, user_id, title, description, category, difficulty, color, chapters_json, deck_order, created_at, updated_at
+         FROM decks WHERE id = ?1",
+        params![deck_id],
+        |r| {
+            Ok(StoredDeckRow {
+                id: r.get(0)?,
+                user_id: r.get(1)?,
+                title: r.get(2)?,
+                description: r.get(3)?,
+                category: r.get(4)?,
+                difficulty: r.get(5)?,
+                color: r.get(6)?,
+                chapters_json: r.get(7)?,
+                deck_order: r.get(8)?,
+                created_at: r.get(9)?,
+                updated_at: r.get(10)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::NotFound(format!("deck {deck_id} not found")))
+}
+
+fn read_stored_card_tx(
+    conn: &Connection,
+    card_id: &str,
+    include_review_logs: bool,
+) -> Result<StoredCardRow> {
+    let mut card = conn
+        .query_row(
+            "SELECT id, deck_id, user_id, topic, card_order, card_type, front, back, explanation, difficulty, tags_json,
+             repetition, interval_days, ease_factor, next_review_date, last_reviewed, total_reviews, correct_count, incorrect_count, created_at, updated_at
+             FROM cards WHERE id = ?1",
+            params![card_id],
+            |r| {
+                Ok(StoredCardRow {
+                    id: r.get(0)?,
+                    deck_id: r.get(1)?,
+                    user_id: r.get(2)?,
+                    topic: r.get(3)?,
+                    card_order: r.get(4)?,
+                    card_type: r.get(5)?,
+                    front: r.get(6)?,
+                    back: r.get(7)?,
+                    explanation: r.get(8)?,
+                    difficulty: r.get(9)?,
+                    tags_json: r.get(10)?,
+                    repetition: r.get(11)?,
+                    interval_days: r.get(12)?,
+                    ease_factor: r.get(13)?,
+                    next_review_date: r.get(14)?,
+                    last_reviewed: r.get(15)?,
+                    total_reviews: r.get(16)?,
+                    correct_count: r.get(17)?,
+                    incorrect_count: r.get(18)?,
+                    created_at: r.get(19)?,
+                    updated_at: r.get(20)?,
+                    layers: Vec::new(),
+                    review_logs: Vec::new(),
+                })
+            },
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("card {card_id} not found")))?;
+
+    let mut l_stmt = conn.prepare(
+        "SELECT id, title, content FROM card_layers WHERE card_id = ?1 ORDER BY position ASC",
+    )?;
+    let l_rows = l_stmt.query_map(params![card_id], |r| {
+        Ok(CardLayer {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            content: r.get(2)?,
+        })
+    })?;
+    card.layers = l_rows.collect::<std::result::Result<Vec<_>, _>>()?;
+
+    if include_review_logs {
+        let mut r_stmt = conn.prepare(
+            "SELECT id, card_id, timestamp, rating, interval_days, duration_ms, prev_state
+             FROM review_logs WHERE card_id = ?1 ORDER BY id ASC",
+        )?;
+        let r_rows = r_stmt.query_map(params![card_id], |r| {
+            Ok(StoredReviewLogRow {
+                id: r.get(0)?,
+                card_id: r.get(1)?,
+                timestamp: r.get(2)?,
+                rating: r.get(3)?,
+                interval_days: r.get(4)?,
+                duration_ms: r.get(5)?,
+                prev_state: r.get(6)?,
+            })
+        })?;
+        card.review_logs = r_rows.collect::<std::result::Result<Vec<_>, _>>()?;
+    }
+
+    Ok(card)
+}
+
+fn snapshot_deck_cascade_tx(
+    conn: &Connection,
+    deck_id: &str,
+) -> Result<(StoredDeckRow, Vec<StoredCardRow>, Vec<String>)> {
+    let deck = read_stored_deck_tx(conn, deck_id)?;
+    let mut c_stmt = conn.prepare(
+        "SELECT id FROM cards WHERE deck_id = ?1 ORDER BY card_order ASC, created_at ASC",
+    )?;
+    let card_ids: Vec<String> = c_stmt
+        .query_map(params![deck_id], |r| r.get(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut cards = Vec::with_capacity(card_ids.len());
+    for cid in card_ids {
+        cards.push(read_stored_card_tx(conn, &cid, true)?);
+    }
+
+    let mut m_stmt = conn.prepare("SELECT id FROM concept_maps WHERE deck_id = ?1")?;
+    let concept_map_ids: Vec<String> = m_stmt
+        .query_map(params![deck_id], |r| r.get(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    Ok((deck, cards, concept_map_ids))
+}
+
+fn insert_stored_card_tx(conn: &Connection, card: &StoredCardRow) -> Result<()> {
+    conn.execute(
+        "INSERT INTO cards (id, deck_id, user_id, topic, card_order, card_type, front, back, explanation, difficulty, tags_json,
+         repetition, interval_days, ease_factor, next_review_date, last_reviewed, total_reviews, correct_count, incorrect_count, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+        params![
+            card.id,
+            card.deck_id,
+            card.user_id,
+            card.topic,
+            card.card_order,
+            card.card_type,
+            card.front,
+            card.back,
+            card.explanation,
+            card.difficulty,
+            card.tags_json,
+            card.repetition,
+            card.interval_days,
+            card.ease_factor,
+            card.next_review_date,
+            card.last_reviewed,
+            card.total_reviews,
+            card.correct_count,
+            card.incorrect_count,
+            card.created_at,
+            card.updated_at
+        ],
+    )?;
+    replace_layers_tx(conn, &card.id, &card.layers)?;
+    for log in &card.review_logs {
+        conn.execute(
+            "INSERT INTO review_logs (id, card_id, timestamp, rating, interval_days, duration_ms, prev_state)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                log.id,
+                log.card_id,
+                log.timestamp,
+                log.rating,
+                log.interval_days,
+                log.duration_ms,
+                log.prev_state
+            ],
+        )?;
     }
     Ok(())
+}
+
+fn apply_primitive_tx(
+    tx: &Connection,
+    op: UndoPrimitive,
+) -> Result<(UndoPrimitive, Option<String>)> {
+    match op {
+        UndoPrimitive::DeleteDeckById { deck_id } => {
+            let (deck, cards, concept_map_ids) = snapshot_deck_cascade_tx(tx, &deck_id)?;
+            tx.execute("DELETE FROM decks WHERE id = ?1", params![deck_id])?;
+            Ok((
+                UndoPrimitive::RestoreDeck {
+                    deck,
+                    cards,
+                    concept_map_ids,
+                },
+                None,
+            ))
+        }
+        UndoPrimitive::RestoreDeck {
+            deck,
+            cards,
+            concept_map_ids,
+        } => {
+            tx.execute(
+                "INSERT INTO decks (id, user_id, title, description, category, difficulty, color, chapters_json, deck_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    deck.id,
+                    deck.user_id,
+                    deck.title,
+                    deck.description,
+                    deck.category,
+                    deck.difficulty,
+                    deck.color,
+                    deck.chapters_json,
+                    deck.deck_order,
+                    deck.created_at,
+                    deck.updated_at
+                ],
+            )?;
+            for card in &cards {
+                insert_stored_card_tx(tx, card)?;
+            }
+            for map_id in &concept_map_ids {
+                tx.execute(
+                    "UPDATE concept_maps SET deck_id = ?1 WHERE id = ?2",
+                    params![deck.id, map_id],
+                )?;
+            }
+            let restored_id = deck.id.clone();
+            Ok((
+                UndoPrimitive::DeleteDeckById {
+                    deck_id: deck.id,
+                },
+                Some(restored_id),
+            ))
+        }
+        UndoPrimitive::ReplaceDeckRow { row } => {
+            let prev = read_stored_deck_tx(tx, &row.id)?;
+            tx.execute(
+                "UPDATE decks SET title = ?1, description = ?2, category = ?3, difficulty = ?4, color = ?5,
+                 chapters_json = ?6, deck_order = ?7, updated_at = ?8 WHERE id = ?9",
+                params![
+                    row.title,
+                    row.description,
+                    row.category,
+                    row.difficulty,
+                    row.color,
+                    row.chapters_json,
+                    row.deck_order,
+                    row.updated_at,
+                    row.id
+                ],
+            )?;
+            Ok((UndoPrimitive::ReplaceDeckRow { row: prev }, None))
+        }
+        UndoPrimitive::DeleteCardById { card_id } => {
+            let card = read_stored_card_tx(tx, &card_id, true)?;
+            tx.execute("DELETE FROM cards WHERE id = ?1", params![card_id])?;
+            Ok((UndoPrimitive::RestoreCard { card }, None))
+        }
+        UndoPrimitive::RestoreCard { card } => {
+            require_deck_exists(tx, &card.deck_id)?;
+            insert_stored_card_tx(tx, &card)?;
+            Ok((
+                UndoPrimitive::DeleteCardById {
+                    card_id: card.id,
+                },
+                None,
+            ))
+        }
+        UndoPrimitive::ReplaceCardRow { card } => {
+            require_deck_exists(tx, &card.deck_id)?;
+            let prev = read_stored_card_tx(tx, &card.id, false)?;
+            tx.execute(
+                "UPDATE cards SET deck_id = ?1, topic = ?2, card_order = ?3, card_type = ?4, front = ?5, back = ?6,
+                 explanation = ?7, difficulty = ?8, tags_json = ?9, updated_at = ?10 WHERE id = ?11",
+                params![
+                    card.deck_id,
+                    card.topic,
+                    card.card_order,
+                    card.card_type,
+                    card.front,
+                    card.back,
+                    card.explanation,
+                    card.difficulty,
+                    card.tags_json,
+                    card.updated_at,
+                    card.id
+                ],
+            )?;
+            replace_layers_tx(tx, &card.id, &card.layers)?;
+            Ok((UndoPrimitive::ReplaceCardRow { card: prev }, None))
+        }
+        UndoPrimitive::RestoreDeckOrders { rows } => {
+            let mut prev = Vec::with_capacity(rows.len());
+            for (did, order, updated_at) in rows {
+                let current = tx
+                    .query_row(
+                        "SELECT deck_order, updated_at FROM decks WHERE id = ?1",
+                        params![did],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .optional()?
+                    .ok_or_else(|| CoreError::NotFound(format!("deck {did} not found")))?;
+                prev.push((did.clone(), current.0, current.1));
+                tx.execute(
+                    "UPDATE decks SET deck_order = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![order, updated_at, did],
+                )?;
+            }
+            Ok((UndoPrimitive::RestoreDeckOrders { rows: prev }, None))
+        }
+        UndoPrimitive::RestoreCardLocations { rows } => {
+            let mut prev = Vec::with_capacity(rows.len());
+            for (cid, deck_id, topic, card_order, updated_at) in rows {
+                require_deck_exists(tx, &deck_id)?;
+                let current = tx
+                    .query_row(
+                        "SELECT deck_id, topic, card_order, updated_at FROM cards WHERE id = ?1",
+                        params![cid],
+                        |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, i64>(2)?,
+                                r.get::<_, String>(3)?,
+                            ))
+                        },
+                    )
+                    .optional()?
+                    .ok_or_else(|| CoreError::NotFound(format!("card {cid} not found")))?;
+                prev.push((cid.clone(), current.0, current.1, current.2, current.3));
+                tx.execute(
+                    "UPDATE cards SET deck_id = ?1, topic = ?2, card_order = ?3, updated_at = ?4 WHERE id = ?5",
+                    params![deck_id, topic, card_order, updated_at, cid],
+                )?;
+            }
+            Ok((UndoPrimitive::RestoreCardLocations { rows: prev }, None))
+        }
+    }
 }
 
 fn normalize_category(raw: &str) -> String {
@@ -1537,6 +2507,17 @@ fn normalize_difficulty(raw: &str) -> Result<String> {
             "invalid difficulty {raw:?}: must be easy, medium, hard, or master"
         )))
     }
+}
+
+fn dedupe_ids(ids: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if seen.insert(id.clone()) {
+            out.push(id.clone());
+        }
+    }
+    out
 }
 
 fn dedupe_nonempty(items: Vec<String>) -> Vec<String> {

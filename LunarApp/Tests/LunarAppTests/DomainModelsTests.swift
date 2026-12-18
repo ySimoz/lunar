@@ -26,7 +26,6 @@ struct DomainModelsTests {
         let deck = try JSONDecoder().decode(Deck.self, from: goJSON)
         #expect(deck.id == "deck-real-analysis")
         #expect(deck.category == "Real Analysis")
-        #expect(deck.difficulty == .hard)
         #expect(deck.cardCount == 12)
         #expect(deck.dueCount == 4)
         #expect(deck.chapters == ["Sequences & Series", "Limits & Continuity"])
@@ -164,8 +163,12 @@ struct DomainModelsTests {
         let en = L10n(.en)
         #expect(it.navToday == "Oggi")
         #expect(en.navToday == "Today")
-        #expect(it.subjectDisplay("law") == "Giurisprudenza")
-        #expect(en.subjectDisplay("law") == "Law")
+        #expect(it.subjectDisplay("") == "Generale")
+        #expect(en.subjectDisplay("") == "General")
+        #expect(it.subjectDisplay("General") == "Generale")
+        #expect(en.subjectDisplay("Generale") == "General")
+        #expect(it.subjectDisplay("Law") == "Law")
+        #expect(en.subjectDisplay("Diritto Privato") == "Diritto Privato")
     }
 
     @Test("RustCoreClient runs SQLite CRUD, review, and concept maps in memory")

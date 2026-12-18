@@ -328,6 +328,23 @@ pub struct ImportResult {
     pub cards: Vec<Flashcard>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_deck_title: Option<String>,
+    #[serde(default)]
+    pub detected_description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_category: Option<String>,
+    pub card_count: usize,
+    pub unique_card_count: usize,
+    pub duplicate_count: usize,
+    pub chapters: Vec<String>,
+    pub layered_card_count: usize,
+    pub tagged_card_count: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MasteryPipeline {
@@ -373,4 +390,24 @@ pub struct StatsSummary {
     pub mastery_pipeline: MasteryPipeline,
     pub deck_breakdown: Vec<DeckBreakdown>,
     pub daily_activity: Vec<DailyActivity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoState {
+    pub can_undo: bool,
+    pub can_redo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redo_action: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoResult {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_deck_id: Option<String>,
+    pub state: UndoState,
 }

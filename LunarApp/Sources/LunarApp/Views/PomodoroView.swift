@@ -79,11 +79,6 @@ public struct PomodoroView: View {
                                     .font(.system(size: 46, weight: .semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(p.textPrimary)
-
-                                Text("\(pomodoroVM.completedSessions)")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(p.textMuted)
                             }
                         }
                         .frame(width: 236, height: 236)

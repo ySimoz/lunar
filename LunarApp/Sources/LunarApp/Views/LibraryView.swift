@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -21,8 +22,256 @@ private enum LibrarySortOrder: String, CaseIterable, Identifiable {
     }
 }
 
-/// Full deck management grid with single header hierarchy, clean card selection
-/// (no nested buttons), and smooth native AppKit `.onDrag`/`.onDrop` reordering.
+enum LibraryDragPayload: Equatable {
+    case deck(id: String, sourceSubjectKey: String)
+    case section(subjectKey: String)
+}
+
+enum SectionDropEdge: Equatable {
+    case top
+    case bottom
+}
+
+@Observable
+@MainActor
+final class LibraryDragController {
+    var activeDrag: LibraryDragPayload?
+    var preDragDecks: [Deck]?
+    var hasLiveReordered: Bool = false
+    var targetedDeckId: String?
+    var targetedCrossSectionKey: String?
+    var sectionDropIndicator: (subjectKey: String, edge: SectionDropEdge)?
+
+    private var lastLiveSwapTargetId: String?
+    private var pendingCooldownTargetId: String?
+    private var lastLiveSwapAt: Date = .distantPast
+    private var cleanupTimer: Timer?
+    private var escMonitor: Any?
+
+    var isAnyDragActive: Bool {
+        activeDrag != nil
+    }
+
+    var draggingDeckId: String? {
+        if case .deck(let id, _) = activeDrag { return id }
+        return nil
+    }
+
+    var draggingSectionKey: String? {
+        if case .section(let key) = activeDrag { return key }
+        return nil
+    }
+
+    func beginDrag(
+        _ payload: LibraryDragPayload,
+        currentDecks: [Deck],
+        libraryVM: LibraryViewModel
+    ) {
+        teardownMonitors()
+        activeDrag = payload
+        preDragDecks = currentDecks
+        hasLiveReordered = false
+        targetedDeckId = nil
+        targetedCrossSectionKey = nil
+        sectionDropIndicator = nil
+        lastLiveSwapTargetId = nil
+        pendingCooldownTargetId = nil
+        lastLiveSwapAt = .distantPast
+
+        escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                Task { @MainActor in
+                    self?.cancelDrag(libraryVM: libraryVM)
+                }
+            }
+            return event
+        }
+
+        // AppKit's NSDraggingSession runs in .eventTracking mode, so a .default-mode
+        // timer fires once the drag ends or cancels if performDrop was not invoked.
+        let timer = Timer(timeInterval: 0.14, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.activeDrag != nil else { return }
+                if (NSEvent.pressedMouseButtons & 1) == 0 {
+                    self.cancelDrag(libraryVM: libraryVM)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .default)
+        cleanupTimer = timer
+    }
+
+    func finishDrop() {
+        teardownMonitors()
+        activeDrag = nil
+        preDragDecks = nil
+        hasLiveReordered = false
+        targetedDeckId = nil
+        targetedCrossSectionKey = nil
+        sectionDropIndicator = nil
+        lastLiveSwapTargetId = nil
+        pendingCooldownTargetId = nil
+    }
+
+    func cancelDrag(libraryVM: LibraryViewModel) {
+        guard activeDrag != nil else {
+            teardownMonitors()
+            return
+        }
+        let rollback = preDragDecks
+        let didLiveReorder = hasLiveReordered
+        finishDrop()
+
+        if didLiveReorder, let rollback {
+            withAnimation(LunarTokens.reorderAnimation) {
+                _ = libraryVM.applyLocalDeckOrder(rollback.map(\.id))
+            }
+        }
+    }
+
+    func clearLiveSwapLock(for deckId: String? = nil) {
+        if deckId == nil || lastLiveSwapTargetId == deckId {
+            lastLiveSwapTargetId = nil
+        }
+        if deckId == nil || pendingCooldownTargetId == deckId {
+            pendingCooldownTargetId = nil
+        }
+    }
+
+    func updateSectionHover(targetKey: String, orderedSectionKeys: [String]) {
+        guard case .section(let sourceKey) = activeDrag,
+              let sourceIdx = orderedSectionKeys.firstIndex(of: sourceKey),
+              let targetIdx = orderedSectionKeys.firstIndex(of: targetKey) else { return }
+
+        if sourceIdx == targetIdx {
+            sectionDropIndicator = nil
+        } else if sourceIdx < targetIdx {
+            sectionDropIndicator = (targetKey, .bottom)
+        } else {
+            sectionDropIndicator = (targetKey, .top)
+        }
+    }
+
+    func performSectionDrop(targetKey: String, libraryVM: LibraryViewModel) -> Bool {
+        guard case .section(let sourceKey) = activeDrag else { return false }
+        finishDrop()
+        guard sourceKey != targetKey else { return false }
+
+        var previous: [Deck]?
+        withAnimation(LunarTokens.reorderAnimation) {
+            previous = libraryVM.applyLocalSectionMove(fromKey: sourceKey, toKey: targetKey)
+        }
+        guard let previous else { return false }
+        let order = libraryVM.decks.map(\.id)
+        Task {
+            await libraryVM.persistDeckOrder(orderedIds: order, rollbackDecks: previous)
+        }
+        return true
+    }
+
+    func updateDeckHover(targetDeck: Deck, libraryVM: LibraryViewModel, now: Date = Date()) {
+        guard case .deck(let draggedId, let sourceSubjectKey) = activeDrag else { return }
+        let targetSubjectKey = LibraryViewModel.subjectKey(for: targetDeck.category)
+
+        if targetSubjectKey == sourceSubjectKey {
+            targetedCrossSectionKey = nil
+            targetedDeckId = nil
+            if draggedId == targetDeck.id {
+                lastLiveSwapTargetId = nil
+                pendingCooldownTargetId = nil
+            } else if lastLiveSwapTargetId != targetDeck.id {
+                if now.timeIntervalSince(lastLiveSwapAt) >= 0.12 {
+                    pendingCooldownTargetId = nil
+                    lastLiveSwapTargetId = targetDeck.id
+                    lastLiveSwapAt = now
+                    withAnimation(LunarTokens.reorderAnimation) {
+                        if libraryVM.applyLocalDeckMoveWithinSubject(deckId: draggedId, toTargetDeckId: targetDeck.id) != nil {
+                            hasLiveReordered = true
+                        }
+                    }
+                } else {
+                    pendingCooldownTargetId = targetDeck.id
+                }
+            }
+        } else {
+            lastLiveSwapTargetId = nil
+            pendingCooldownTargetId = nil
+            targetedDeckId = targetDeck.id
+            targetedCrossSectionKey = targetSubjectKey
+        }
+    }
+
+    func updateCrossSectionHover(targetSubjectKey: String) {
+        guard case .deck(_, let sourceSubjectKey) = activeDrag else { return }
+        lastLiveSwapTargetId = nil
+        pendingCooldownTargetId = nil
+        if targetSubjectKey != sourceSubjectKey {
+            targetedCrossSectionKey = targetSubjectKey
+            targetedDeckId = nil
+        } else {
+            targetedCrossSectionKey = nil
+            targetedDeckId = nil
+        }
+    }
+
+    func performDeckDrop(
+        targetDeck: Deck?,
+        targetSubject: String,
+        libraryVM: LibraryViewModel
+    ) -> Bool {
+        guard case .deck(let draggedId, let sourceSubjectKey) = activeDrag else { return false }
+        let rollback = preDragDecks ?? libraryVM.decks
+        let didLiveReorder = hasLiveReordered
+        let pendingCooldownId = pendingCooldownTargetId
+        finishDrop()
+
+        let targetSubjectKey = LibraryViewModel.subjectKey(for: targetSubject)
+        if targetSubjectKey == sourceSubjectKey {
+            if let targetDeck,
+               targetDeck.id == pendingCooldownId,
+               draggedId != targetDeck.id {
+                withAnimation(LunarTokens.reorderAnimation) {
+                    _ = libraryVM.applyLocalDeckMoveWithinSubject(deckId: draggedId, toTargetDeckId: targetDeck.id)
+                }
+            }
+            let finalOrder = libraryVM.decks.map(\.id)
+            if finalOrder != rollback.map(\.id) {
+                Task {
+                    await libraryVM.persistDeckOrder(orderedIds: finalOrder, rollbackDecks: rollback)
+                }
+            }
+            return true
+        } else {
+            if didLiveReorder {
+                _ = libraryVM.applyLocalDeckOrder(rollback.map(\.id))
+            }
+            var applied: LibraryViewModel.CrossSubjectDeckMove?
+            withAnimation(LunarTokens.reorderAnimation) {
+                applied = libraryVM.applyLocalCrossSubjectDeckMove(
+                    deckId: draggedId,
+                    toSubject: targetSubject,
+                    targetDeckId: targetDeck?.id
+                )
+            }
+            guard let applied else { return false }
+            Task {
+                await libraryVM.persistCrossSubjectDeckMove(applied)
+            }
+            return true
+        }
+    }
+
+    private func teardownMonitors() {
+        cleanupTimer?.invalidate()
+        cleanupTimer = nil
+        if let escMonitor {
+            NSEvent.removeMonitor(escMonitor)
+            self.escMonitor = nil
+        }
+    }
+}
+
+/// Full deck management library organized into reorderable subject sections with fluid card and section drag-and-drop.
 public struct LibraryView: View {
     @Bindable var libraryVM: LibraryViewModel
     public let onNewDeck: () -> Void
@@ -31,8 +280,7 @@ public struct LibraryView: View {
 
     @State private var selectedSubject: String?
     @State private var sortOrder: LibrarySortOrder = .custom
-    @State private var draggingDeckId: String?
-    @State private var targetedDeckId: String?
+    @State private var dragController = LibraryDragController()
     @State private var deckPendingRename: Deck?
     @State private var deckPendingDelete: Deck?
     @FocusState private var isSearchFocused: Bool
@@ -56,38 +304,48 @@ public struct LibraryView: View {
     }
 
     private var availableSubjects: [String] {
-        Array(Set(libraryVM.decks.map { $0.category.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
-            .sorted()
+        libraryVM.existingSubjects
     }
 
-    private var canReorder: Bool {
+    private var canReorderDecks: Bool {
         sortOrder == .custom
-            && selectedSubject == nil
             && libraryVM.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var displayedDecks: [Deck] {
+    private var displayedSections: [SubjectSection] {
         var filtered = libraryVM.filteredDecks(onlyDue: false)
         if let selectedSubject {
-            filtered = filtered.filter { $0.category == selectedSubject }
+            let selectedKey = LibraryViewModel.subjectKey(for: selectedSubject)
+            filtered = filtered.filter { LibraryViewModel.subjectKey(for: $0.category) == selectedKey }
         }
+        let grouped = libraryVM.subjectSections(from: filtered)
+        guard sortOrder != .custom else { return grouped }
+
+        return grouped.map { section in
+            var copy = section
+            copy.decks = sortedDecks(section.decks)
+            return copy
+        }
+    }
+
+    private func sortedDecks(_ decks: [Deck]) -> [Deck] {
         switch sortOrder {
         case .custom:
-            return filtered
+            return decks
         case .title:
-            return filtered.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            return decks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case .due:
-            return filtered.sorted { lhs, rhs in
+            return decks.sorted { lhs, rhs in
                 if lhs.dueCount != rhs.dueCount { return lhs.dueCount > rhs.dueCount }
                 return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             }
         case .cards:
-            return filtered.sorted { lhs, rhs in
+            return decks.sorted { lhs, rhs in
                 if lhs.cardCount != rhs.cardCount { return lhs.cardCount > rhs.cardCount }
                 return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             }
         case .mastery:
-            return filtered.sorted { lhs, rhs in
+            return decks.sorted { lhs, rhs in
                 let lm = libraryVM.masteryPercent(for: lhs.id)
                 let rm = libraryVM.masteryPercent(for: rhs.id)
                 if lm != rm { return lm > rm }
@@ -96,12 +354,10 @@ public struct LibraryView: View {
         }
     }
 
-    private var totalChaptersCount: Int {
-        libraryVM.decks.reduce(0) { $0 + libraryVM.chapterNames(for: $1).count }
-    }
-
     public var body: some View {
-        let decks = displayedDecks
+        let sections = displayedSections
+        let orderedSectionKeys = sections.map(\.id)
+        let canReorderSections = canReorderDecks && selectedSubject == nil && sections.count > 1
         let l10n = libraryVM.l10n
         let p = LunarPalette(for: colorScheme)
 
@@ -120,29 +376,37 @@ public struct LibraryView: View {
                 if libraryVM.isLoading && libraryVM.decks.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 240)
-                } else if decks.isEmpty {
+                } else if sections.isEmpty {
                     emptyState(l10n: l10n)
                 } else {
-                    LazyVGrid(columns: columns, spacing: LunarTokens.space4) {
-                        ForEach(decks) { deck in
-                            deckTile(for: deck, l10n: l10n)
+                    VStack(alignment: .leading, spacing: LunarTokens.space6) {
+                        ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+                            subjectSectionBlock(
+                                section: section,
+                                sectionIndex: index,
+                                totalSections: sections.count,
+                                orderedSectionKeys: orderedSectionKeys,
+                                canReorderSections: canReorderSections,
+                                l10n: l10n,
+                                palette: p
+                            )
                         }
                     }
-                    .animation(.easeOut(duration: 0.2), value: decks.map(\.id))
-                    .transaction { $0.animation = nil }
                 }
             }
             .padding(LunarTokens.space8)
         }
         .background(p.canvas)
-        .onDrop(of: [.text], isTargeted: nil) { _ in
-            draggingDeckId = nil
-            targetedDeckId = nil
-            return false
+        .onChange(of: availableSubjects) { _, updated in
+            if let selectedSubject {
+                let selectedKey = LibraryViewModel.subjectKey(for: selectedSubject)
+                if !updated.contains(where: { LibraryViewModel.subjectKey(for: $0) == selectedKey }) {
+                    self.selectedSubject = nil
+                }
+            }
         }
         .onDisappear {
-            draggingDeckId = nil
-            targetedDeckId = nil
+            dragController.cancelDrag(libraryVM: libraryVM)
         }
         .navigationTitle("")
         .lunarToolbarSearchable(
@@ -174,26 +438,16 @@ public struct LibraryView: View {
 
     private func headerStrip(l10n: L10n, palette p: LunarPalette) -> some View {
         HStack(spacing: LunarTokens.space4) {
-            VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                Text(l10n.navAllDecks)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(p.textPrimary)
-                    .lineLimit(1)
-
-                Text("\(libraryVM.decks.count) · \(l10n.chaptersCount(totalChaptersCount)) · \(l10n.cardsCount(libraryVM.totalCards))")
-                    .font(.system(size: 13))
-                    .monospacedDigit()
-                    .foregroundStyle(p.textSecondary)
-                    .lineLimit(1)
-            }
+            Text(l10n.navAllDecks)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(p.textPrimary)
+                .lineLimit(1)
 
             Spacer()
 
-            Button(l10n.importAction) {
-                libraryVM.requestedImportExportDeckId = nil
-                libraryVM.requestedImportExportTab = .import
+            ImportDeckMenuButton(title: l10n.importAction) { format in
+                libraryVM.requestedDeckImportFormat = format
             }
-            .buttonStyle(LunarGlassButtonStyle())
 
             Button(l10n.newDeck, action: onNewDeck)
                 .buttonStyle(LunarPrimaryButtonStyle())
@@ -226,7 +480,159 @@ public struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func deckTile(for deck: Deck, l10n: L10n) -> some View {
+    private func subjectSectionBlock(
+        section: SubjectSection,
+        sectionIndex: Int,
+        totalSections: Int,
+        orderedSectionKeys: [String],
+        canReorderSections: Bool,
+        l10n: L10n,
+        palette p: LunarPalette
+    ) -> some View {
+        let isDraggingSection = dragController.draggingSectionKey == section.id
+        let isCrossSectionTarget = dragController.targetedCrossSectionKey == section.id
+        let indicator = dragController.sectionDropIndicator?.subjectKey == section.id
+            ? dragController.sectionDropIndicator?.edge
+            : nil
+        let sectionShape = RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous)
+
+        let content = VStack(alignment: .leading, spacing: LunarTokens.space3) {
+            sectionHeader(
+                section: section,
+                sectionIndex: sectionIndex,
+                totalSections: totalSections,
+                canReorderSections: canReorderSections,
+                l10n: l10n,
+                palette: p
+            )
+
+            LazyVGrid(columns: columns, spacing: LunarTokens.space4) {
+                ForEach(section.decks) { deck in
+                    deckTile(
+                        for: deck,
+                        in: section,
+                        orderedSectionKeys: orderedSectionKeys,
+                        l10n: l10n
+                    )
+                }
+            }
+        }
+        .padding(isCrossSectionTarget ? LunarTokens.space2 : 0)
+        .background(
+            isCrossSectionTarget ? p.accent.opacity(0.05) : Color.clear,
+            in: sectionShape
+        )
+        .overlay {
+            if isCrossSectionTarget {
+                sectionShape
+                    .strokeBorder(p.accent.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: indicator == .top ? .top : .bottom) {
+            if let indicator {
+                Capsule(style: .continuous)
+                    .fill(p.accent)
+                    .frame(height: 2)
+                    .padding(.horizontal, 4)
+                    .offset(y: indicator == .top ? -LunarTokens.space3 : LunarTokens.space3)
+                    .allowsHitTesting(false)
+            }
+        }
+        .opacity(isDraggingSection ? 0.42 : 1.0)
+        .animation(LunarTokens.hoverAnimation, value: isCrossSectionTarget)
+
+        if canReorderDecks {
+            content
+                .contentShape(sectionShape)
+                .onDrop(
+                    of: [.text],
+                    delegate: UnifiedLibraryDropDelegate(
+                        targetDeck: nil,
+                        section: section,
+                        orderedSectionKeys: orderedSectionKeys,
+                        dragController: dragController,
+                        libraryVM: libraryVM
+                    )
+                )
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func sectionHeader(
+        section: SubjectSection,
+        sectionIndex: Int,
+        totalSections: Int,
+        canReorderSections: Bool,
+        l10n: L10n,
+        palette p: LunarPalette
+    ) -> some View {
+        let displayTitle = l10n.subjectDisplay(section.subject)
+        let headerRow = VStack(alignment: .leading, spacing: LunarTokens.space2) {
+            HStack(spacing: LunarTokens.space2) {
+                Image(systemName: "square.stack.3d.up")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(p.textMuted)
+
+                Text(displayTitle)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                    .lineLimit(1)
+
+                Spacer()
+            }
+            .contentShape(Rectangle())
+
+            Rectangle()
+                .fill(p.hairline)
+                .frame(height: 1)
+        }
+
+        if canReorderSections {
+            headerRow
+                .onDrag {
+                    dragController.beginDrag(
+                        .section(subjectKey: section.id),
+                        currentDecks: libraryVM.decks,
+                        libraryVM: libraryVM
+                    )
+                    return NSItemProvider(object: "section:\(section.id)" as NSString)
+                } preview: {
+                    SectionDragChip(title: displayTitle)
+                }
+                .contextMenu {
+                    Button {
+                        Task {
+                            await libraryVM.moveSubjectSection(subjectKey: section.id, offset: -1)
+                        }
+                    } label: {
+                        Label(l10n.moveSectionUp, systemImage: "arrow.up")
+                    }
+                    .disabled(sectionIndex == 0)
+
+                    Button {
+                        Task {
+                            await libraryVM.moveSubjectSection(subjectKey: section.id, offset: 1)
+                        }
+                    } label: {
+                        Label(l10n.moveSectionDown, systemImage: "arrow.down")
+                    }
+                    .disabled(sectionIndex >= totalSections - 1)
+                }
+        } else {
+            headerRow
+        }
+    }
+
+    @ViewBuilder
+    private func deckTile(
+        for deck: Deck,
+        in section: SubjectSection,
+        orderedSectionKeys: [String],
+        l10n: L10n
+    ) -> some View {
         let cards = libraryVM.cards(for: deck.id)
         let dueCards = cards.filter { $0.isDue() }
 
@@ -235,9 +641,9 @@ public struct LibraryView: View {
             l10n: l10n,
             masteryRatio: libraryVM.masteryRatio(for: deck.id),
             masteryPercent: libraryVM.masteryPercent(for: deck.id),
-            isDragging: draggingDeckId == deck.id,
-            isDropTarget: targetedDeckId == deck.id && draggingDeckId != deck.id,
-            isAnyDeckDragging: draggingDeckId != nil,
+            isDragging: dragController.draggingDeckId == deck.id,
+            isDropTarget: dragController.targetedDeckId == deck.id && dragController.draggingDeckId != deck.id,
+            isAnyDragActive: dragController.isAnyDragActive,
             onOpen: {
                 LunarHaptics.performSelection(enabled: libraryVM.preferences.hapticsEnabled)
                 libraryVM.selection = .deck(deck.id)
@@ -257,20 +663,25 @@ public struct LibraryView: View {
             onDelete: { deckPendingDelete = deck }
         )
 
-        if canReorder {
+        if canReorderDecks {
             tile
                 .onDrag {
-                    draggingDeckId = deck.id
+                    dragController.beginDrag(
+                        .deck(id: deck.id, sourceSubjectKey: section.id),
+                        currentDecks: libraryVM.decks,
+                        libraryVM: libraryVM
+                    )
                     return NSItemProvider(object: "deck:\(deck.id)" as NSString)
                 } preview: {
                     DeckDragChip(title: deck.title)
                 }
                 .onDrop(
                     of: [.text],
-                    delegate: DeckReorderDropDelegate(
-                        targetDeckId: deck.id,
-                        draggingDeckId: $draggingDeckId,
-                        targetedDeckId: $targetedDeckId,
+                    delegate: UnifiedLibraryDropDelegate(
+                        targetDeck: deck,
+                        section: section,
+                        orderedSectionKeys: orderedSectionKeys,
+                        dragController: dragController,
                         libraryVM: libraryVM
                     )
                 )
@@ -299,49 +710,74 @@ public struct LibraryView: View {
     }
 }
 
-private struct DeckReorderDropDelegate: DropDelegate {
-    let targetDeckId: String
-    @Binding var draggingDeckId: String?
-    @Binding var targetedDeckId: String?
+private struct UnifiedLibraryDropDelegate: DropDelegate {
+    let targetDeck: Deck?
+    let section: SubjectSection
+    let orderedSectionKeys: [String]
+    let dragController: LibraryDragController
     let libraryVM: LibraryViewModel
 
-    func dropEntered(info: DropInfo) {
-        if let draggedId = draggingDeckId, draggedId != targetDeckId {
-            targetedDeckId = targetDeckId
+    func validateDrop(info: DropInfo) -> Bool {
+        guard let activeDrag = dragController.activeDrag else { return false }
+        if case .deck(let draggedId, _) = activeDrag, targetDeck?.id == draggedId {
+            return false
         }
+        return true
+    }
+
+    func dropEntered(info: DropInfo) {
+        updateHoverState()
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        if let draggedId = draggingDeckId, draggedId != targetDeckId, targetedDeckId != targetDeckId {
-            targetedDeckId = targetDeckId
-        }
+        updateHoverState()
         return DropProposal(operation: .move)
     }
 
     func dropExited(info: DropInfo) {
-        if targetedDeckId == targetDeckId {
-            targetedDeckId = nil
+        if let targetDeck {
+            if dragController.targetedDeckId == targetDeck.id {
+                dragController.targetedDeckId = nil
+            }
+            dragController.clearLiveSwapLock(for: targetDeck.id)
+        } else {
+            if dragController.targetedCrossSectionKey == section.id {
+                dragController.targetedCrossSectionKey = nil
+            }
+            if dragController.sectionDropIndicator?.subjectKey == section.id {
+                dragController.sectionDropIndicator = nil
+            }
         }
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let draggedId = draggingDeckId
-        draggingDeckId = nil
-        targetedDeckId = nil
-
-        guard let draggedId, draggedId != targetDeckId else { return false }
-        var order = libraryVM.decks.map(\.id)
-        guard let from = order.firstIndex(of: draggedId),
-              let to = order.firstIndex(of: targetDeckId) else { return false }
-
-        order.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-        withAnimation(.easeOut(duration: 0.2)) {
-            _ = libraryVM.applyLocalDeckOrder(order)
+        switch dragController.activeDrag {
+        case .section:
+            return dragController.performSectionDrop(targetKey: section.id, libraryVM: libraryVM)
+        case .deck:
+            return dragController.performDeckDrop(
+                targetDeck: targetDeck,
+                targetSubject: section.subject,
+                libraryVM: libraryVM
+            )
+        case nil:
+            return false
         }
-        Task {
-            await libraryVM.reorderDecks(orderedIds: order)
+    }
+
+    private func updateHoverState() {
+        switch dragController.activeDrag {
+        case .section:
+            dragController.updateSectionHover(targetKey: section.id, orderedSectionKeys: orderedSectionKeys)
+        case .deck:
+            if let targetDeck {
+                dragController.updateDeckHover(targetDeck: targetDeck, libraryVM: libraryVM)
+            } else {
+                dragController.updateCrossSectionHover(targetSubjectKey: section.id)
+            }
+        case nil:
+            break
         }
-        return true
     }
 }
 
@@ -373,6 +809,34 @@ private struct DeckDragChip: View {
     }
 }
 
+private struct SectionDragChip: View {
+    let title: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let p = LunarPalette(for: colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(p.accent)
+
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(p.textPrimary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 260, alignment: .leading)
+        .background(p.raised, in: shape)
+        .overlay {
+            shape.strokeBorder(p.accent.opacity(0.45), lineWidth: 1)
+        }
+    }
+}
+
 private struct LibraryManagementDeckTile: View {
     let deck: Deck
     let l10n: L10n
@@ -380,7 +844,7 @@ private struct LibraryManagementDeckTile: View {
     let masteryPercent: Int
     let isDragging: Bool
     let isDropTarget: Bool
-    let isAnyDeckDragging: Bool
+    let isAnyDragActive: Bool
     let onOpen: () -> Void
     let onStudyDue: (() -> Void)?
     let onStudyAll: (() -> Void)?
@@ -392,10 +856,17 @@ private struct LibraryManagementDeckTile: View {
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
 
+    private var metadataLine: String {
+        if deck.chapters.isEmpty {
+            return l10n.cardsCount(deck.cardCount)
+        }
+        return "\(l10n.cardsCount(deck.cardCount)) · \(l10n.chaptersCount(deck.chapters.count))"
+    }
+
     var body: some View {
         let p = LunarPalette(for: colorScheme)
         let shape = RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous)
-        let activeHover = isHovered && !isAnyDeckDragging
+        let activeHover = isHovered && !isAnyDragActive
 
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
             VStack(alignment: .leading, spacing: LunarTokens.space3) {
@@ -431,8 +902,9 @@ private struct LibraryManagementDeckTile: View {
                 }
 
                 HStack(spacing: LunarTokens.space2) {
-                    Text("\(l10n.subjectDisplay(deck.category)) · \(l10n.cardsCount(deck.cardCount)) · \(l10n.chaptersCount(deck.chapters.count))")
+                    Text(metadataLine)
                         .font(.system(size: 12))
+                        .monospacedDigit()
                         .foregroundStyle(p.textMuted)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -484,11 +956,16 @@ private struct LibraryManagementDeckTile: View {
         .padding(LunarTokens.space5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius, isSelected: isDropTarget, isHovered: activeHover)
-        .clipShape(shape)
+        .contentShape(shape)
         .opacity(isDragging ? 0.38 : 1.0)
         .geometryGroup()
+        .onChange(of: isAnyDragActive) { _, dragging in
+            if dragging {
+                isHovered = false
+            }
+        }
         .onHover { hovering in
-            guard !isAnyDeckDragging else { return }
+            guard !isAnyDragActive else { return }
             isHovered = hovering
         }
         .contextMenu {
@@ -554,5 +1031,52 @@ private struct RenameDeckSheet: View {
         }
         .padding(LunarTokens.space5)
         .frame(width: 360)
+    }
+}
+
+private struct ImportDeckMenuButton: View {
+    let title: String
+    let onSelectFormat: (IOFormat) -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let p = LunarPalette(for: colorScheme)
+
+        Menu {
+            ForEach(IOFormat.importCases) { format in
+                Button {
+                    onSelectFormat(format)
+                } label: {
+                    Label(format.importMenuLabel, systemImage: format.menuIconName)
+                }
+            }
+        } label: {
+            HStack(spacing: LunarTokens.space2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isEnabled ? p.textPrimary : p.textMuted)
+                    .lineLimit(1)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(p.textSecondary)
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 7)
+            .background(
+                p.raised.opacity(isHovered ? 1.0 : 0.85),
+                in: Capsule(style: .continuous)
+            )
+            .opacity(isEnabled ? 1.0 : 0.45)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .animation(LunarTokens.hoverAnimation, value: isHovered)
+        .onHover { isHovered = $0 }
     }
 }

@@ -82,9 +82,10 @@ struct AudioAndMenuLocalizationTests {
         #expect(en.tagsField == "Tags")
         #expect(it.progressiveLayersHeading == "Passaggi progressivi")
         #expect(en.progressiveLayersHeading == "Progressive Layers")
-        #expect(it.chapterDisplay("General") == "Generale")
-        #expect(en.chapterDisplay("General") == "General")
-        #expect(it.chapterDisplay("Contratti") == "Contratti")
+        #expect(it.noChaptersYet == "Nessun capitolo")
+        #expect(en.noChaptersYet == "No chapters yet")
+        #expect(!en.deleteNonEmptyChapterMessage(title: "Algebra", count: 2).localizedCaseInsensitiveContains("General"))
+        #expect(!it.deleteNonEmptyChapterMessage(title: "Algebra", count: 2).localizedCaseInsensitiveContains("Generale"))
         #expect(it.selectedCount(1) == "1 selezionata")
         #expect(it.selectedCount(3) == "3 selezionate")
 

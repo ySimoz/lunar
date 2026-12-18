@@ -143,6 +143,17 @@ public final class DeckDragCoordinator {
     }
 }
 
+public struct SubjectSection: Identifiable, Hashable, Sendable {
+    public let subject: String
+    public var decks: [Deck]
+    public var id: String { subject.lowercased() }
+
+    public init(subject: String, decks: [Deck]) {
+        self.subject = subject
+        self.decks = decks
+    }
+}
+
 /// Primary sidebar navigation destinations for Lunar.
 public enum SidebarDestination: Hashable, Sendable {
     case today
@@ -174,20 +185,30 @@ public enum DeckMetrics {
 public final class LibraryViewModel {
     public var decks: [Deck] = []
     public var cardsByDeck: [String: [Flashcard]] = [:]
-    public var preferences: UserPreferences = UserPreferences()
+    public var preferences: UserPreferences = UserPreferences() {
+        didSet { WorkspaceUndoController.shared.refreshMenuState() }
+    }
     public var sessions: [StudySessionRecord] = []
     public var activeSession: ActiveSessionState?
     public var requestedImportExportTab: ImportExportTab?
     public var requestedImportExportDeckId: String?
+    public var requestedDeckImportFormat: IOFormat?
     public var selection: SidebarDestination? = .today
     public var searchQuery: String = ""
     public var isLoading: Bool = false
     public var errorMessage: String?
     public private(set) var libraryRevision: Int = 0
+    public private(set) var undoState: UndoState = UndoState() {
+        didSet { WorkspaceUndoController.shared.refreshMenuState() }
+    }
+    public private(set) var isPerformingUndoRedo: Bool = false {
+        didSet { WorkspaceUndoController.shared.refreshMenuState() }
+    }
     public let dragCoordinator = CardDragCoordinator()
     public let deckDragCoordinator = DeckDragCoordinator()
 
     private var client: (any CoreClientProtocol)?
+    private var deckOrderPersistRevision: Int = 0
 
     public init(client: (any CoreClientProtocol)? = nil) {
         self.client = client
@@ -259,7 +280,6 @@ public final class LibraryViewModel {
                 || deck.description.lowercased().contains(lowered)
                 || deck.category.lowercased().contains(lowered)
                 || l10n.subjectDisplay(deck.category).lowercased().contains(lowered)
-                || deck.difficulty.displayName(in: l10n).lowercased().contains(lowered)
             {
                 return true
             }
@@ -274,6 +294,78 @@ public final class LibraryViewModel {
 
     public func deck(for id: String) -> Deck? {
         decks.first { $0.id == id }
+    }
+
+    public static func subjectKey(for raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty
+            || trimmed.caseInsensitiveCompare("General") == .orderedSame
+            || trimmed.caseInsensitiveCompare("Generale") == .orderedSame
+        {
+            return "general"
+        }
+        return trimmed.lowercased()
+    }
+
+    public var existingSubjects: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for deck in decks {
+            let trimmed = deck.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = Self.subjectKey(for: trimmed)
+            let canonical = key == "general" ? "General" : trimmed
+            if seen.insert(key).inserted {
+                result.append(canonical)
+            }
+        }
+        return result
+    }
+
+    public func canonicalSubject(for raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Self.subjectKey(for: trimmed)
+        if key == "general" {
+            return "General"
+        }
+        if let existing = existingSubjects.first(where: { Self.subjectKey(for: $0) == key }) {
+            return existing
+        }
+        return trimmed
+    }
+
+    public func subjectSections(from sourceDecks: [Deck]) -> [SubjectSection] {
+        var grouped: [String: (subject: String, decks: [Deck])] = [:]
+        var fallbackOrder: [String] = []
+
+        for deck in sourceDecks {
+            let trimmed = deck.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = Self.subjectKey(for: trimmed)
+            let label = existingSubjects.first(where: { Self.subjectKey(for: $0) == key })
+                ?? (key == "general" ? "General" : trimmed)
+            if grouped[key] == nil {
+                grouped[key] = (label, [deck])
+                fallbackOrder.append(key)
+            } else {
+                grouped[key]?.decks.append(deck)
+            }
+        }
+
+        var orderedKeys: [String] = []
+        var seen = Set<String>()
+        for subject in existingSubjects {
+            let key = Self.subjectKey(for: subject)
+            if grouped[key] != nil, seen.insert(key).inserted {
+                orderedKeys.append(key)
+            }
+        }
+        for key in fallbackOrder where seen.insert(key).inserted {
+            orderedKeys.append(key)
+        }
+
+        return orderedKeys.compactMap { key in
+            guard let entry = grouped[key] else { return nil }
+            return SubjectSection(subject: entry.subject, decks: entry.decks)
+        }
     }
 
     public func chapterNames(for deck: Deck) -> [String] {
@@ -316,8 +408,56 @@ public final class LibraryViewModel {
             self.activeSession = try? await activeTask
             self.sessions = (try? await sessionsTask) ?? []
             self.libraryRevision += 1
+            await refreshUndoState()
         } catch {
             self.errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshUndoState() async {
+        guard let client else { return }
+        if let latest = try? await client.getUndoState() {
+            undoState = latest
+        }
+        WorkspaceUndoController.shared.refreshMenuState()
+    }
+
+    private func withUndoGroup<T>(action: String, _ body: () async -> T) async -> T {
+        if let client {
+            try? await client.beginUndoGroup(action: action)
+        }
+        let result = await body()
+        if let client, let latest = try? await client.endUndoGroup() {
+            undoState = latest
+        }
+        return result
+    }
+
+    public func performUndo() async {
+        await performHistoryStep(isRedo: false)
+    }
+
+    public func performRedo() async {
+        await performHistoryStep(isRedo: true)
+    }
+
+    private func performHistoryStep(isRedo: Bool) async {
+        guard let client, !isPerformingUndoRedo else { return }
+        isPerformingUndoRedo = true
+        defer { isPerformingUndoRedo = false }
+        do {
+            let result = isRedo ? try await client.redo() : try await client.undo()
+            undoState = result.state
+            await loadAll()
+            if let restoredDeckId = result.restoredDeckId, deck(for: restoredDeckId) != nil {
+                selection = .deck(restoredDeckId)
+            } else if case .deck(let currentId) = selection, deck(for: currentId) == nil {
+                selection = .library
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+            await refreshUndoState()
         }
     }
 
@@ -359,6 +499,7 @@ public final class LibraryViewModel {
         do {
             let loadedDecks = try await client.listDecks()
             self.decks = loadedDecks
+            await refreshUndoState()
         } catch {
             self.errorMessage = error.localizedDescription
         }
@@ -378,6 +519,7 @@ public final class LibraryViewModel {
             existing.sort { $0.order < $1.order }
             cardsByDeck[created.deckId] = existing
             await refreshDecks()
+            await refreshUndoState()
             errorMessage = nil
             return created
         } catch {
@@ -391,46 +533,66 @@ public final class LibraryViewModel {
         title: String,
         description: String,
         category: String,
-        difficulty: Difficulty,
         chapters: [String]
     ) async -> Deck? {
         guard let client else { return nil }
-        let trimmedCat = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedCategory = canonicalSubject(for: category)
         let draft = Deck(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             description: description.trimmingCharacters(in: .whitespacesAndNewlines),
-            category: trimmedCat.isEmpty ? "General" : trimmedCat,
-            difficulty: difficulty,
+            category: resolvedCategory,
             color: "slate",
             chapters: chapters
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
         )
-        do {
-            let created = try await client.createDeck(draft)
-            decks.append(created)
-            cardsByDeck[created.id] = []
-            errorMessage = nil
-            return created
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
+        return await withUndoGroup(action: "create_deck") {
+            do {
+                let created = try await client.createDeck(draft)
+                decks.append(created)
+                let grouped = subjectSections(from: decks).flatMap(\.decks)
+                if grouped.map(\.id) != decks.map(\.id) {
+                    decks = grouped
+                    try? await client.reorderDecks(deckIds: decks.map(\.id))
+                }
+                cardsByDeck[created.id] = []
+                errorMessage = nil
+                return created
+            } catch {
+                errorMessage = error.localizedDescription
+                return nil
+            }
         }
     }
 
     @discardableResult
     public func updateDeck(_ deck: Deck) async -> Deck? {
         guard let client else { return nil }
-        do {
-            let updated = try await client.updateDeck(id: deck.id, deck)
-            if let idx = decks.firstIndex(where: { $0.id == updated.id }) {
-                decks[idx] = updated
+        var normalized = deck
+        normalized.category = canonicalSubject(for: deck.category)
+        let oldKey = decks.first(where: { $0.id == normalized.id }).map { Self.subjectKey(for: $0.category) }
+
+        return await withUndoGroup(action: "update_deck") {
+            do {
+                let updated = try await client.updateDeck(id: normalized.id, normalized)
+                let newKey = Self.subjectKey(for: updated.category)
+                if let oldKey, oldKey != newKey {
+                    decks.removeAll { $0.id == updated.id }
+                    if let lastIdx = decks.lastIndex(where: { Self.subjectKey(for: $0.category) == newKey }) {
+                        decks.insert(updated, at: lastIdx + 1)
+                    } else {
+                        decks.append(updated)
+                    }
+                    try? await client.reorderDecks(deckIds: decks.map(\.id))
+                } else if let idx = decks.firstIndex(where: { $0.id == updated.id }) {
+                    decks[idx] = updated
+                }
+                errorMessage = nil
+                return updated
+            } catch {
+                errorMessage = error.localizedDescription
+                return nil
             }
-            errorMessage = nil
-            return updated
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
         }
     }
 
@@ -439,7 +601,9 @@ public final class LibraryViewModel {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, var existing = deck(for: id) else { return nil }
         existing.title = trimmed
-        return await updateDeck(existing)
+        return await withUndoGroup(action: "rename_deck") {
+            await updateDeck(existing)
+        }
     }
 
     @discardableResult
@@ -462,11 +626,17 @@ public final class LibraryViewModel {
 
     public func persistDeckOrder(orderedIds: [String], rollbackDecks: [Deck]) async {
         guard let client else { return }
+        guard orderedIds != rollbackDecks.map(\.id) else { return }
+        deckOrderPersistRevision += 1
+        let rev = deckOrderPersistRevision
         do {
             try await client.reorderDecks(deckIds: orderedIds)
+            await refreshUndoState()
             errorMessage = nil
         } catch {
-            decks = rollbackDecks
+            if deckOrderPersistRevision == rev {
+                decks = rollbackDecks
+            }
             errorMessage = error.localizedDescription
         }
     }
@@ -474,6 +644,129 @@ public final class LibraryViewModel {
     public func reorderDecks(orderedIds: [String]) async {
         let previous = applyLocalDeckOrder(orderedIds)
         await persistDeckOrder(orderedIds: decks.map(\.id), rollbackDecks: previous)
+    }
+
+    @discardableResult
+    public func applyLocalSectionMove(fromKey: String, toKey: String) -> [Deck]? {
+        var sections = subjectSections(from: decks)
+        let normalizedFrom = Self.subjectKey(for: fromKey)
+        let normalizedTo = Self.subjectKey(for: toKey)
+        guard let sourceIdx = sections.firstIndex(where: { $0.id == normalizedFrom }),
+              let targetIdx = sections.firstIndex(where: { $0.id == normalizedTo }),
+              sourceIdx != targetIdx else { return nil }
+        let moved = sections.remove(at: sourceIdx)
+        sections.insert(moved, at: targetIdx)
+        let previous = decks
+        decks = sections.flatMap(\.decks)
+        return previous
+    }
+
+    public func moveSubjectSection(fromKey: String, toKey: String) async {
+        guard let previous = applyLocalSectionMove(fromKey: fromKey, toKey: toKey) else { return }
+        await persistDeckOrder(orderedIds: decks.map(\.id), rollbackDecks: previous)
+    }
+
+    public func moveSubjectSection(subjectKey: String, offset: Int) async {
+        let sections = subjectSections(from: decks)
+        let normalizedKey = Self.subjectKey(for: subjectKey)
+        guard let idx = sections.firstIndex(where: { $0.id == normalizedKey }) else { return }
+        let targetIdx = idx + offset
+        guard sections.indices.contains(targetIdx) else { return }
+        await moveSubjectSection(fromKey: normalizedKey, toKey: sections[targetIdx].id)
+    }
+
+    @discardableResult
+    public func applyLocalDeckMoveWithinSubject(deckId: String, toTargetDeckId: String) -> [Deck]? {
+        var sections = subjectSections(from: decks)
+        guard let sectionIdx = sections.firstIndex(where: { section in
+            section.decks.contains(where: { $0.id == deckId })
+                && section.decks.contains(where: { $0.id == toTargetDeckId })
+        }),
+        let fromIdx = sections[sectionIdx].decks.firstIndex(where: { $0.id == deckId }),
+        let toIdx = sections[sectionIdx].decks.firstIndex(where: { $0.id == toTargetDeckId }),
+        fromIdx != toIdx else { return nil }
+
+        let moved = sections[sectionIdx].decks.remove(at: fromIdx)
+        sections[sectionIdx].decks.insert(moved, at: toIdx)
+        let previous = decks
+        decks = sections.flatMap(\.decks)
+        return previous
+    }
+
+    public struct CrossSubjectDeckMove: Sendable {
+        public let previous: [Deck]
+        public let updatedDeck: Deck
+        public let categoryChanged: Bool
+    }
+
+    @discardableResult
+    public func applyLocalCrossSubjectDeckMove(
+        deckId: String,
+        toSubject targetSubject: String,
+        targetDeckId: String? = nil
+    ) -> CrossSubjectDeckMove? {
+        guard let existing = deck(for: deckId) else { return nil }
+        let canonical = canonicalSubject(for: targetSubject)
+        let targetKey = Self.subjectKey(for: canonical)
+        let categoryChanged = Self.subjectKey(for: existing.category) != targetKey
+
+        var updated = existing
+        updated.category = canonical
+
+        var sections = subjectSections(from: decks)
+        for idx in sections.indices {
+            sections[idx].decks.removeAll { $0.id == deckId }
+        }
+        sections.removeAll { $0.decks.isEmpty }
+
+        if let targetSectionIdx = sections.firstIndex(where: { $0.id == targetKey }) {
+            if let targetDeckId,
+               let insertIdx = sections[targetSectionIdx].decks.firstIndex(where: { $0.id == targetDeckId }) {
+                sections[targetSectionIdx].decks.insert(updated, at: insertIdx)
+            } else {
+                sections[targetSectionIdx].decks.append(updated)
+            }
+        } else {
+            sections.append(SubjectSection(subject: canonical, decks: [updated]))
+        }
+
+        let previous = decks
+        decks = sections.flatMap(\.decks)
+        return CrossSubjectDeckMove(previous: previous, updatedDeck: updated, categoryChanged: categoryChanged)
+    }
+
+    public func persistCrossSubjectDeckMove(_ move: CrossSubjectDeckMove) async {
+        guard let client else { return }
+        deckOrderPersistRevision += 1
+        let rev = deckOrderPersistRevision
+        let expectedOrder = decks.map(\.id)
+        await withUndoGroup(action: "move_deck") {
+            do {
+                if move.categoryChanged {
+                    let saved = try await client.updateDeck(id: move.updatedDeck.id, move.updatedDeck)
+                    if deckOrderPersistRevision == rev,
+                       let idx = decks.firstIndex(where: { $0.id == saved.id }) {
+                        decks[idx] = saved
+                    }
+                }
+                try await client.reorderDecks(deckIds: expectedOrder)
+                errorMessage = nil
+            } catch {
+                if deckOrderPersistRevision == rev {
+                    decks = move.previous
+                }
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func moveDeck(deckId: String, toSubject targetSubject: String, targetDeckId: String? = nil) async {
+        guard let applied = applyLocalCrossSubjectDeckMove(
+            deckId: deckId,
+            toSubject: targetSubject,
+            targetDeckId: targetDeckId
+        ) else { return }
+        await persistCrossSubjectDeckMove(applied)
     }
 
     public func moveDeck(id: String, offset: Int) async {
@@ -495,6 +788,7 @@ public final class LibraryViewModel {
             if selection == .deck(id) {
                 selection = .today
             }
+            await refreshUndoState()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

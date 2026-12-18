@@ -2,17 +2,14 @@ import SwiftUI
 
 /// Clean native macOS modal sheet for creating or editing a `Deck`.
 public struct DeckEditorSheet: View {
-    private static let customSubjectKey = "__custom__"
-
     public let existingDeck: Deck?
+    public let existingSubjects: [String]
     public let l10n: L10n
-    public let onSave: (String, String, String, Difficulty, [String]) -> Void
+    public let onSave: (String, String, String, [String]) -> Void
 
     @State private var title: String
     @State private var description: String
-    @State private var selectedPresetKey: String
-    @State private var customSubject: String
-    @State private var difficulty: Difficulty
+    @State private var subject: String
     @State private var chapters: [String]
     @State private var newChapterText: String = ""
 
@@ -22,30 +19,24 @@ public struct DeckEditorSheet: View {
 
     public init(
         existingDeck: Deck? = nil,
+        existingSubjects: [String] = [],
         l10n: L10n = L10n(.en),
-        onSave: @escaping (String, String, String, Difficulty, [String]) -> Void
+        onSave: @escaping (String, String, String, [String]) -> Void
     ) {
         self.existingDeck = existingDeck
+        self.existingSubjects = existingSubjects
         self.l10n = l10n
         self.onSave = onSave
 
         _title = State(initialValue: existingDeck?.title ?? "")
         _description = State(initialValue: existingDeck?.description ?? "")
-        _difficulty = State(initialValue: existingDeck?.difficulty ?? .medium)
         _chapters = State(initialValue: existingDeck?.chapters ?? [])
 
-        let initialCat = existingDeck?.category.trimmingCharacters(in: .whitespacesAndNewlines) ?? "General"
-        if let matched = l10n.subjectPresets.first(where: {
-            $0.key.caseInsensitiveCompare(initialCat) == .orderedSame
-        }) {
-            _selectedPresetKey = State(initialValue: matched.key)
-            _customSubject = State(initialValue: "")
-        } else if initialCat.isEmpty {
-            _selectedPresetKey = State(initialValue: "General")
-            _customSubject = State(initialValue: "")
+        let initialCat = existingDeck?.category.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if LibraryViewModel.subjectKey(for: initialCat) == "general" {
+            _subject = State(initialValue: "")
         } else {
-            _selectedPresetKey = State(initialValue: Self.customSubjectKey)
-            _customSubject = State(initialValue: initialCat)
+            _subject = State(initialValue: initialCat)
         }
     }
 
@@ -53,17 +44,32 @@ public struct DeckEditorSheet: View {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var subjectOptions: [(String, String)] {
-        l10n.subjectPresets.map { ($0.key, $0.label) }
-            + [(Self.customSubjectKey, l10n.customSubjectOption)]
+    private var selectableSubjects: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in existingSubjects {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = LibraryViewModel.subjectKey(for: trimmed)
+            let canonical = key == "general" ? "General" : trimmed
+            if seen.insert(key).inserted {
+                result.append(canonical)
+            }
+        }
+        return result
     }
 
     private var resolvedCategory: String {
-        if selectedPresetKey == Self.customSubjectKey {
-            let trimmed = customSubject.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "General" : trimmed
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        if LibraryViewModel.subjectKey(for: trimmed) == "general" {
+            return "General"
         }
-        return selectedPresetKey
+        return trimmed
+    }
+
+    private func isSubjectSelected(_ item: String) -> Bool {
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return LibraryViewModel.subjectKey(for: trimmed) == LibraryViewModel.subjectKey(for: item)
     }
 
     public var body: some View {
@@ -104,30 +110,45 @@ public struct DeckEditorSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center) {
-                            Text(l10n.subjectField)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(p.textSecondary)
-                            Spacer()
-                            LunarMenuPicker(selection: $selectedPresetKey, options: subjectOptions, compact: false)
-                        }
-
-                        if selectedPresetKey == Self.customSubjectKey {
-                            TextField("", text: $customSubject, prompt: Text(l10n.customSubjectPlaceholder))
-                                .textFieldStyle(.roundedBorder)
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(l10n.difficultyField)
+                        Text(l10n.subjectField)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(p.textSecondary)
 
-                        LunarSegmentedControl(
-                            selection: $difficulty,
-                            options: Difficulty.allCases.map { ($0, l10n.difficultyName($0)) },
-                            fullWidth: true
-                        )
+                        TextField("", text: $subject, prompt: Text(l10n.subjectPlaceholder))
+                            .textFieldStyle(.roundedBorder)
+
+                        if !selectableSubjects.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: LunarTokens.space2) {
+                                    ForEach(selectableSubjects, id: \.self) { item in
+                                        let selected = isSubjectSelected(item)
+                                        let label = l10n.subjectDisplay(item)
+                                        Button {
+                                            subject = LibraryViewModel.subjectKey(for: item) == "general"
+                                                ? l10n.defaultSubjectName
+                                                : item
+                                        } label: {
+                                            Text(label)
+                                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                                .foregroundStyle(selected ? p.primaryButtonInk : p.textSecondary)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 4)
+                                                .background(
+                                                    selected ? p.primaryButtonFill : p.raised,
+                                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                )
+                                                .overlay {
+                                                    if !selected {
+                                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                            .strokeBorder(p.hairline, lineWidth: 1)
+                                                    }
+                                                }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -201,7 +222,7 @@ public struct DeckEditorSheet: View {
             .padding(.horizontal, LunarTokens.space5)
             .padding(.vertical, LunarTokens.space4)
         }
-        .frame(width: 480, height: 520)
+        .frame(width: 480, height: 460)
         .onAppear {
             isTitleFocused = true
         }
@@ -220,7 +241,6 @@ public struct DeckEditorSheet: View {
             title.trimmingCharacters(in: .whitespacesAndNewlines),
             description.trimmingCharacters(in: .whitespacesAndNewlines),
             resolvedCategory,
-            difficulty,
             chapters
         )
         dismiss()

@@ -36,6 +36,7 @@ public struct StudySessionView: View {
     @State private var showOptions = false
     @State private var showExitPrompt = false
     @State private var isExplanationExpanded = false
+    @State private var undoHandlerToken = UUID()
 
     public let onClose: (() -> Void)?
     public let onSessionFinished: @MainActor () async -> Void
@@ -115,6 +116,32 @@ public struct StudySessionView: View {
         }
         .onChange(of: vm.currentIndex) { _, _ in
             isExplanationExpanded = false
+        }
+        .onAppear {
+            WorkspaceUndoController.shared.setStudyUndoHandler(
+                id: undoHandlerToken,
+                canUndo: {
+                    vm.canUndo && !showExitPrompt && !showCardJump && !showOptions
+                },
+                performUndo: {
+                    Task { await vm.undoLastRating() }
+                }
+            )
+        }
+        .onDisappear {
+            WorkspaceUndoController.shared.clearStudyUndoHandler(id: undoHandlerToken)
+        }
+        .onChange(of: vm.canUndo) { _, _ in
+            WorkspaceUndoController.shared.refreshMenuState()
+        }
+        .onChange(of: showExitPrompt) { _, _ in
+            WorkspaceUndoController.shared.refreshMenuState()
+        }
+        .onChange(of: showCardJump) { _, _ in
+            WorkspaceUndoController.shared.refreshMenuState()
+        }
+        .onChange(of: showOptions) { _, _ in
+            WorkspaceUndoController.shared.refreshMenuState()
         }
         .confirmationDialog(
             l10n.leaveSessionTitle,
@@ -579,12 +606,6 @@ public struct StudySessionView: View {
                 Task { await vm.toggleShuffle() }
             }
             .keyboardShortcut("s", modifiers: [])
-
-            Button("") {
-                guard vm.canUndo, !showExitPrompt, !showCardJump, !showOptions else { return }
-                Task { await vm.undoLastRating() }
-            }
-            .keyboardShortcut("z", modifiers: .command)
 
             Button("") {
                 handleBackAction()

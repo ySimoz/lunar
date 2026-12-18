@@ -39,7 +39,6 @@ public struct SidebarView: View {
                     SidebarNavRow(
                         title: l10n.navToday,
                         systemImage: "sun.max",
-                        count: libraryVM.totalDue,
                         isSelected: activeSelection == .today
                     ) {
                         select(.today)
@@ -48,7 +47,6 @@ public struct SidebarView: View {
                     SidebarNavRow(
                         title: l10n.navAnalytics,
                         systemImage: "chart.bar",
-                        count: 0,
                         isSelected: activeSelection == .analytics
                     ) {
                         select(.analytics)
@@ -59,7 +57,6 @@ public struct SidebarView: View {
                     SidebarNavRow(
                         title: l10n.navAllDecks,
                         systemImage: "square.grid.2x2",
-                        count: libraryVM.decks.count,
                         isSelected: activeSelection == .library
                     ) {
                         select(.library)
@@ -93,7 +90,6 @@ public struct SidebarView: View {
                     SidebarNavRow(
                         title: l10n.navFocusTimer,
                         systemImage: "timer",
-                        count: 0,
                         isSelected: activeSelection == .focusTimer
                     ) {
                         select(.focusTimer)
@@ -103,7 +99,6 @@ public struct SidebarView: View {
                         SidebarNavRow(
                             title: l10n.pluginGrapherTitle,
                             systemImage: LunarPluginID.grapher.symbolName,
-                            count: 0,
                             isSelected: activeSelection == .plugin(LunarPluginID.grapher.rawValue)
                         ) {
                             select(.plugin(LunarPluginID.grapher.rawValue))
@@ -113,7 +108,6 @@ public struct SidebarView: View {
                     SidebarNavRow(
                         title: l10n.navPlugins,
                         systemImage: "puzzlepiece.extension",
-                        count: 0,
                         isSelected: activeSelection == .plugins
                     ) {
                         select(.plugins)
@@ -190,7 +184,6 @@ private struct SidebarDeckDropRow: View {
         SidebarNavRow(
             title: deck.title,
             systemImage: "book.closed",
-            count: deck.dueCount,
             isSelected: isSelected
         ) {
             onSelect()
@@ -220,7 +213,6 @@ private struct SidebarDeckDropRow: View {
 private struct SidebarNavRow: View {
     let title: String
     let systemImage: String
-    let count: Int
     let isSelected: Bool
     let action: () -> Void
 
@@ -243,15 +235,7 @@ private struct SidebarNavRow: View {
                     .foregroundStyle(isSelected ? p.textPrimary : p.textSecondary)
                     .lineLimit(1)
 
-                Spacer(minLength: LunarTokens.space2)
-
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 12, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? p.textPrimary : p.textMuted)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, LunarTokens.space3)
             .frame(height: 32)

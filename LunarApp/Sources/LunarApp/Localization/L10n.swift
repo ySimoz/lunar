@@ -61,7 +61,7 @@ public struct L10n: Sendable {
 
     public var navToday: String { isItalian ? "Oggi" : "Today" }
     public var navAnalytics: String { isItalian ? "Statistiche" : "Analytics" }
-    public var navAllDecks: String { isItalian ? "Tutti i mazzi" : "All Decks" }
+    public var navAllDecks: String { isItalian ? "Mazzi" : "Decks" }
     public var navFocusTimer: String { isItalian ? "Timer Focus" : "Focus Timer" }
     public var navPlugins: String { isItalian ? "Moduli" : "Plugins" }
     public var noDecksYet: String { isItalian ? "Nessun mazzo" : "No decks yet" }
@@ -73,6 +73,7 @@ public struct L10n: Sendable {
     public var newChapter: String { isItalian ? "Nuovo capitolo" : "New Chapter" }
     public var back: String { isItalian ? "Indietro" : "Back" }
     public var undo: String { isItalian ? "Annulla" : "Undo" }
+    public var redo: String { isItalian ? "Ripristina" : "Redo" }
     public var cancel: String { isItalian ? "Annulla" : "Cancel" }
     public var save: String { isItalian ? "Salva" : "Save" }
     public var edit: String { isItalian ? "Modifica" : "Edit" }
@@ -98,10 +99,6 @@ public struct L10n: Sendable {
 
     // MARK: - Shared / Common
     public var deckField: String { isItalian ? "Mazzo" : "Deck" }
-    public var uncategorizedChapter: String { isItalian ? "Generale" : "General" }
-    public func chapterDisplay(_ raw: String) -> String {
-        raw == DeckDetailViewModel.uncategorizedChapterTitle ? uncategorizedChapter : raw
-    }
     public var cardFallbackTitle: String { isItalian ? "Scheda" : "Card" }
     public var previewLabel: String { isItalian ? "Anteprima" : "Preview" }
     public var renameAction: String { isItalian ? "Rinomina" : "Rename" }
@@ -150,7 +147,11 @@ public struct L10n: Sendable {
     public var statRetention: String { isItalian ? "Ritenzione" : "Retention" }
     public var statStreak: String { isItalian ? "Serie" : "Streak" }
     public var dueDecksHeading: String { isItalian ? "Mazzi in scadenza" : "Due decks" }
-    public var allDisciplines: String { isItalian ? "Tutte le materie" : "All disciplines" }
+    public var defaultSubjectName: String { isItalian ? "Generale" : "General" }
+    public var allDisciplines: String { isItalian ? "Tutte le materie" : "All subjects" }
+    public var allDecksFilter: String { isItalian ? "Tutti" : "All" }
+    public var moveSectionUp: String { isItalian ? "Sposta sezione su" : "Move section up" }
+    public var moveSectionDown: String { isItalian ? "Sposta sezione giù" : "Move section down" }
     public var caughtUp: String { isItalian ? "In pari" : "Caught up" }
 
     public func reviewDue(_ count: Int) -> String {
@@ -173,6 +174,7 @@ public struct L10n: Sendable {
     public var dueOnly: String { isItalian ? "Solo in scadenza" : "Due only" }
     public var statusDue: String { isItalian ? "Oggi" : "Due" }
     public var noCardsYet: String { isItalian ? "Nessuna scheda" : "No cards yet" }
+    public var noChaptersYet: String { isItalian ? "Nessun capitolo" : "No chapters yet" }
     public var noCardsInChapter: String { isItalian ? "Nessuna scheda in questo capitolo" : "No cards in this chapter" }
 
     public var deckActions: String { isItalian ? "Azioni mazzo" : "Deck Actions" }
@@ -221,8 +223,7 @@ public struct L10n: Sendable {
     public var deckDescField: String { isItalian ? "Descrizione" : "Description" }
     public var deckDescPlaceholder: String { isItalian ? "Descrizione opzionale" : "Optional description" }
     public var subjectField: String { isItalian ? "Materia" : "Subject" }
-    public var customSubjectOption: String { isItalian ? "Altro..." : "Custom..." }
-    public var customSubjectPlaceholder: String { isItalian ? "es. Diritto Penale" : "e.g. Constitutional Law" }
+    public var subjectPlaceholder: String { isItalian ? "es. Matematica" : "e.g. Mathematics" }
     public var difficultyField: String { isItalian ? "Difficoltà" : "Difficulty" }
     public var chaptersHeading: String { isItalian ? "Capitoli" : "Chapters" }
     public var chapterPlaceholder: String { isItalian ? "Nome capitolo" : "Chapter name" }
@@ -246,25 +247,15 @@ public struct L10n: Sendable {
         }
     }
 
-    /// Suggested discipline presets (users can also enter any custom subject).
-    public var subjectPresets: [(key: String, label: String)] {
-        [
-            ("Law", isItalian ? "Giurisprudenza" : "Law"),
-            ("Mathematics", isItalian ? "Matematica" : "Mathematics"),
-            ("Economics", isItalian ? "Economia" : "Economics"),
-            ("Medicine", isItalian ? "Medicina" : "Medicine"),
-            ("History", isItalian ? "Storia" : "History"),
-            ("Computer Science", isItalian ? "Informatica" : "Computer Science"),
-            ("Languages", isItalian ? "Lingue" : "Languages"),
-            ("General", isItalian ? "Generale" : "General"),
-        ]
-    }
-
     public func subjectDisplay(_ raw: String) -> String {
-        if let preset = subjectPresets.first(where: { $0.key.caseInsensitiveCompare(raw) == .orderedSame }) {
-            return preset.label
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty
+            || trimmed.caseInsensitiveCompare("General") == .orderedSame
+            || trimmed.caseInsensitiveCompare("Generale") == .orderedSame
+        {
+            return defaultSubjectName
         }
-        return raw.isEmpty ? (isItalian ? "Generale" : "General") : raw
+        return trimmed
     }
 
     // MARK: - Analytics
@@ -364,7 +355,6 @@ public struct L10n: Sendable {
 
     // MARK: - Deck Detail, Chapters & Dialogs
     public var chapterActionsHelp: String { isItalian ? "Azioni capitolo" : "Chapter Actions" }
-    public var moveCardsToGeneral: String { isItalian ? "Sposta schede in Generale" : "Move Cards to General" }
     public func deleteChapterAndCards(_ count: Int) -> String {
         isItalian ? "Elimina capitolo e \(cardsCount(count))" : "Delete Chapter & \(cardsCount(count))"
     }
@@ -373,14 +363,49 @@ public struct L10n: Sendable {
     }
     public func deleteNonEmptyChapterMessage(title: String, count: Int) -> String {
         isItalian
-            ? "Scegli se spostare \(cardsCount(count)) di \"\(title)\" in Generale o eliminarle."
-            : "Choose whether to move \(cardsCount(count)) in \"\(title)\" to General or delete them."
+            ? "Elimina \"\(title)\" e \(cardsCount(count))."
+            : "This removes \"\(title)\" and \(cardsCount(count))."
     }
+    public func undoActionName(for code: String) -> String {
+        switch code {
+        case "create_deck": isItalian ? "Nuovo mazzo" : "Create Deck"
+        case "update_deck": isItalian ? "Modifica mazzo" : "Edit Deck"
+        case "rename_deck": isItalian ? "Rinomina mazzo" : "Rename Deck"
+        case "delete_deck": isItalian ? "Elimina mazzo" : "Delete Deck"
+        case "reorder_decks": isItalian ? "Riordina mazzi" : "Reorder Decks"
+        case "move_deck": isItalian ? "Sposta mazzo" : "Move Deck"
+        case "create_card": isItalian ? "Nuova scheda" : "Create Card"
+        case "update_card": isItalian ? "Modifica scheda" : "Edit Card"
+        case "delete_card": isItalian ? "Elimina scheda" : "Delete Card"
+        case "delete_cards": isItalian ? "Elimina schede" : "Delete Cards"
+        case "reorder_cards": isItalian ? "Riordina schede" : "Reorder Cards"
+        case "move_cards": isItalian ? "Sposta schede" : "Move Cards"
+        case "add_chapter": isItalian ? "Nuovo capitolo" : "Add Chapter"
+        case "rename_chapter": isItalian ? "Rinomina capitolo" : "Rename Chapter"
+        case "delete_chapter": isItalian ? "Elimina capitolo" : "Delete Chapter"
+        case "import_cards": isItalian ? "Importa schede" : "Import Cards"
+        case "review_card": isItalian ? "Valutazione" : "Rating"
+        default: isItalian ? "Modifica" : "Edit"
+        }
+    }
+
+    public func undoMenuTitle(for code: String?) -> String {
+        guard let code, !code.isEmpty else { return undo }
+        let action = undoActionName(for: code)
+        return isItalian ? "Annulla \(action)" : "Undo \(action)"
+    }
+
+    public func redoMenuTitle(for code: String?) -> String {
+        guard let code, !code.isEmpty else { return redo }
+        let action = undoActionName(for: code)
+        return isItalian ? "Ripristina \(action)" : "Redo \(action)"
+    }
+
     public var deleteCardTitle: String { isItalian ? "Elimina scheda" : "Delete Card" }
     public var deleteCardMessage: String {
         isItalian
-            ? "Elimina la scheda e la sua cronologia di ripasso. L’azione non può essere annullata."
-            : "This removes the card and its review history. This action cannot be undone."
+            ? "Elimina la scheda e la sua cronologia di ripasso."
+            : "This removes the card and its review history."
     }
     public var deleteSelectedCardsTitle: String { isItalian ? "Elimina schede selezionate" : "Delete Selected Cards" }
     public func deleteCardsButton(_ count: Int) -> String {
@@ -483,7 +508,7 @@ public struct L10n: Sendable {
             ? "Seleziona un mazzo per visualizzare l’anteprima."
             : "Select a deck to preview exported content."
     }
-    public var subjectPrompt: String { isItalian ? "es. diritto, matematica..." : "law, math..." }
+    public var subjectPrompt: String { isItalian ? "es. Matematica" : "e.g. Mathematics" }
     public var targetChapterField: String { isItalian ? "Capitolo di destinazione" : "Target Chapter" }
     public var contentHeading: String { isItalian ? "Contenuto" : "Content" }
     public var chooseFileAction: String { isItalian ? "Scegli file" : "Choose File" }
@@ -496,6 +521,22 @@ public struct L10n: Sendable {
             ? "Importate \(cardsCount(count)) in \(deckTitle)"
             : "Imported \(cardsCount(count)) into \(deckTitle)"
     }
+    public var importDeckTitle: String { isItalian ? "Importa mazzo" : "Import Deck" }
+    public var importDeckAction: String { isItalian ? "Importa mazzo" : "Import Deck" }
+    public var chooseAction: String { isItalian ? "Scegli" : "Choose" }
+    public var changeFileAction: String { isItalian ? "Cambia" : "Change" }
+    public var analyzingFile: String { isItalian ? "Analisi del file" : "Analyzing file" }
+    public var deckNameField: String { isItalian ? "Nome mazzo" : "Deck name" }
+    public var detectedFromFile: String { isItalian ? "Rilevato dal file" : "Detected from file" }
+    public var fromFilename: String { isItalian ? "Dal nome file" : "From filename" }
+    public var statCards: String { isItalian ? "Schede" : "Cards" }
+    public var statChapters: String { isItalian ? "Capitoli" : "Chapters" }
+    public var statDuplicates: String { isItalian ? "Duplicati" : "Duplicates" }
+    public var statHintSteps: String { isItalian ? "Indizi" : "Hint steps" }
+    public func moreChaptersCount(_ count: Int) -> String {
+        isItalian ? "+\(count) altri" : "+\(count) more"
+    }
+    public var invalidImportFileTitle: String { isItalian ? "Impossibile leggere il file" : "Unable to read file" }
 
     // MARK: - Core Startup
     public var coreUnavailableTitle: String {

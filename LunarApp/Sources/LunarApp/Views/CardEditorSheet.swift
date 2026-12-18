@@ -93,9 +93,18 @@ public struct CardEditorSheet: View {
         self.onSave = onSave
 
         _selectedDeckId = State(initialValue: existingCard?.deckId ?? deck.id)
-        _topic = State(initialValue: existingCard?.topic ?? initialTopic ?? deck.chapters.first ?? "")
+        let resolvedInitialTopic: String = {
+            if let existing = existingCard?.topic.trimmingCharacters(in: .whitespacesAndNewlines), !existing.isEmpty {
+                return existing
+            }
+            if let initial = initialTopic?.trimmingCharacters(in: .whitespacesAndNewlines), !initial.isEmpty {
+                return initial
+            }
+            return deck.chapters.first ?? ""
+        }()
+        _topic = State(initialValue: resolvedInitialTopic)
         _cardType = State(initialValue: existingCard?.cardType ?? initialCardType ?? "")
-        _difficulty = State(initialValue: existingCard?.difficulty ?? deck.difficulty)
+        _difficulty = State(initialValue: existingCard?.difficulty ?? .medium)
         _front = State(initialValue: existingCard?.front ?? initialFront)
         _back = State(initialValue: existingCard?.back ?? initialBack)
         _layers = State(initialValue: existingCard?.layers ?? [])
@@ -110,6 +119,7 @@ public struct CardEditorSheet: View {
     private var canSave: Bool {
         !front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !back.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var parsedTags: [String] {
@@ -279,15 +289,13 @@ public struct CardEditorSheet: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 4) {
-                        TextField("", text: $topic, prompt: Text(""))
+                        TextField("", text: $topic, prompt: Text(l10n.chapterPlaceholder))
                             .accessibilityLabel(l10n.chapterField)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12))
 
                         if !activeDeck.chapters.isEmpty {
                             Menu {
-                                Button(l10n.uncategorizedChapter) { topic = "" }
-                                Divider()
                                 ForEach(activeDeck.chapters, id: \.self) { chapter in
                                     Button(chapter) { topic = chapter }
                                 }

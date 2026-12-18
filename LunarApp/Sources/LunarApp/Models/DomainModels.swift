@@ -68,7 +68,6 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
     public var title: String
     public var description: String
     public var category: String
-    public var difficulty: Difficulty
     public var color: String
     public var cardCount: Int
     public var dueCount: Int
@@ -82,7 +81,6 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
         title: String,
         description: String = "",
         category: String = "General",
-        difficulty: Difficulty = .medium,
         color: String = "slate",
         cardCount: Int = 0,
         dueCount: Int = 0,
@@ -95,7 +93,6 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
         self.title = title
         self.description = description
         self.category = category
-        self.difficulty = difficulty
         self.color = color
         self.cardCount = cardCount
         self.dueCount = dueCount
@@ -105,7 +102,7 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, userId, title, description, category, difficulty, color
+        case id, userId, title, description, category, color
         case cardCount, dueCount, chapters, createdAt, updatedAt
     }
 
@@ -117,7 +114,6 @@ public struct Deck: Codable, Hashable, Sendable, Identifiable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         let rawCat = try c.decodeIfPresent(String.self, forKey: .category) ?? "General"
         category = rawCat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "General" : rawCat
-        difficulty = try c.decodeIfPresent(Difficulty.self, forKey: .difficulty) ?? .medium
         color = try c.decodeIfPresent(String.self, forKey: .color) ?? "slate"
         cardCount = try c.decodeIfPresent(Int.self, forKey: .cardCount) ?? 0
         dueCount = try c.decodeIfPresent(Int.self, forKey: .dueCount) ?? 0
@@ -562,11 +558,60 @@ public enum IOFormat: String, Codable, CaseIterable, Sendable, Identifiable {
 
     public var contentType: UTType {
         switch self {
-        case .markdown: UTType(filenameExtension: "md") ?? .plainText
-        case .anki: .tabSeparatedText
+        case .markdown: UTType(filenameExtension: "md", conformingTo: .plainText) ?? .plainText
+        case .anki: .plainText
         case .csv: .commaSeparatedText
         case .json: .json
         case .apkg: UTType(filenameExtension: "apkg") ?? .data
+        }
+    }
+
+    public var allowedExportContentTypes: [UTType] {
+        switch self {
+        case .markdown: [contentType]
+        case .anki: [.plainText, .tabSeparatedText]
+        case .csv: [.commaSeparatedText]
+        case .json: [.json]
+        case .apkg: [contentType]
+        }
+    }
+
+    public var allowedImportContentTypes: [UTType] {
+        switch self {
+        case .markdown:
+            let types = ["md", "markdown"].compactMap { UTType(filenameExtension: $0) }
+            return types.isEmpty ? [.plainText] : types
+        case .anki:
+            return [.tabSeparatedText, .plainText]
+        case .csv:
+            return [.commaSeparatedText]
+        case .json:
+            return [.json]
+        case .apkg:
+            if let apkg = UTType(filenameExtension: "apkg") {
+                return [apkg]
+            }
+            return [.data]
+        }
+    }
+
+    public var importMenuLabel: String {
+        switch self {
+        case .markdown: "Markdown (.md)"
+        case .anki: "Anki TSV (.tsv, .txt)"
+        case .csv: "CSV (.csv)"
+        case .json: "JSON (.json)"
+        case .apkg: "Anki Package (.apkg)"
+        }
+    }
+
+    public var menuIconName: String {
+        switch self {
+        case .markdown: "doc.text"
+        case .anki: "list.bullet.rectangle"
+        case .csv: "tablecells"
+        case .json: "curlybraces"
+        case .apkg: "archivebox"
         }
     }
 
@@ -638,6 +683,40 @@ public struct ImportResult: Codable, Hashable, Sendable {
         self.deck = deck
         self.importedCount = importedCount
         self.cards = cards
+    }
+}
+
+public struct ImportPreview: Codable, Hashable, Sendable {
+    public var detectedDeckTitle: String?
+    public var detectedDescription: String
+    public var detectedCategory: String?
+    public var cardCount: Int
+    public var uniqueCardCount: Int
+    public var duplicateCount: Int
+    public var chapters: [String]
+    public var layeredCardCount: Int
+    public var taggedCardCount: Int
+
+    public init(
+        detectedDeckTitle: String? = nil,
+        detectedDescription: String = "",
+        detectedCategory: String? = nil,
+        cardCount: Int,
+        uniqueCardCount: Int? = nil,
+        duplicateCount: Int = 0,
+        chapters: [String] = [],
+        layeredCardCount: Int = 0,
+        taggedCardCount: Int = 0
+    ) {
+        self.detectedDeckTitle = detectedDeckTitle
+        self.detectedDescription = detectedDescription
+        self.detectedCategory = detectedCategory
+        self.cardCount = cardCount
+        self.uniqueCardCount = uniqueCardCount ?? cardCount
+        self.duplicateCount = duplicateCount
+        self.chapters = chapters
+        self.layeredCardCount = layeredCardCount
+        self.taggedCardCount = taggedCardCount
     }
 }
 
@@ -774,6 +853,37 @@ public struct StatsSummary: Codable, Hashable, Sendable {
         self.masteryPipeline = masteryPipeline
         self.deckBreakdown = deckBreakdown
         self.dailyActivity = dailyActivity
+    }
+}
+
+public struct UndoState: Codable, Equatable, Sendable {
+    public var canUndo: Bool
+    public var canRedo: Bool
+    public var undoAction: String?
+    public var redoAction: String?
+
+    public init(
+        canUndo: Bool = false,
+        canRedo: Bool = false,
+        undoAction: String? = nil,
+        redoAction: String? = nil
+    ) {
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        self.undoAction = undoAction
+        self.redoAction = redoAction
+    }
+}
+
+public struct UndoResult: Codable, Equatable, Sendable {
+    public var action: String
+    public var restoredDeckId: String?
+    public var state: UndoState
+
+    public init(action: String, restoredDeckId: String? = nil, state: UndoState) {
+        self.action = action
+        self.restoredDeckId = restoredDeckId
+        self.state = state
     }
 }
 
