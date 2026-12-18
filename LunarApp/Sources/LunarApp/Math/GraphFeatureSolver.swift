@@ -14,6 +14,14 @@ public enum GraphPointKind: String, Sendable, Equatable, CaseIterable {
         }
     }
 
+    public func label(in l10n: L10n) -> String {
+        switch self {
+        case .xIntercept: l10n.xInterceptLabel
+        case .yIntercept: l10n.yInterceptLabel
+        case .intersection: l10n.intersectionLabel
+        }
+    }
+
     public var snapPriority: Int {
         switch self {
         case .intersection: 3

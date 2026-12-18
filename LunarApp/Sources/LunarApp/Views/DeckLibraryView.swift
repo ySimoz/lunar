@@ -108,6 +108,7 @@ public struct DeckLibraryView: View {
                             )
                         }
                     }
+                    .transaction { $0.animation = nil }
                 }
             }
             .padding(LunarTokens.space8)
@@ -241,6 +242,7 @@ public struct DeckCardView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(p.textPrimary)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 Spacer()
 
@@ -249,10 +251,14 @@ public struct DeckCardView: View {
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(p.accent)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Text(l10n.caughtUp)
                         .font(.system(size: 12))
                         .foregroundStyle(p.textMuted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
 
@@ -260,7 +266,8 @@ public struct DeckCardView: View {
                 Text(deck.description)
                     .font(.system(size: 13))
                     .foregroundStyle(p.textSecondary)
-                    .lineLimit(2)
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             }
 
             MasteryBar(progress: masteryRatio)
@@ -271,6 +278,7 @@ public struct DeckCardView: View {
                     .monospacedDigit()
                     .foregroundStyle(p.textMuted)
                     .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 Spacer()
 
@@ -278,11 +286,14 @@ public struct DeckCardView: View {
                     .font(.system(size: 12, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(p.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(LunarTokens.space5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius, isHovered: isHovered)
+        .geometryGroup()
         .contentShape(RoundedRectangle(cornerRadius: LunarTokens.cardRadius, style: .continuous))
         .onTapGesture(perform: onOpen)
         .onHover { isHovered = $0 }

@@ -158,20 +158,68 @@ struct MathParserTests {
         }
     }
 
-    @Test("MathSymbolCatalog contains all 53 templates across 5 categories with search & insertion formatting")
+    @Test("MathSymbolCatalog contains all 176 atomic templates across 8 categories with search & insertion formatting")
     func symbolCatalogCountSearchAndFormatting() {
-        #expect(MathSymbolCatalog.all.count == 53)
-        #expect(MathSymbolCatalog.filter(category: .calculus, query: "").count == 9)
-        #expect(MathSymbolCatalog.filter(category: .algebra, query: "").count == 14)
-        #expect(MathSymbolCatalog.filter(category: .logicAndSets, query: "").count == 12)
-        #expect(MathSymbolCatalog.filter(category: .greek, query: "").count == 9)
-        #expect(MathSymbolCatalog.filter(category: .operators, query: "").count == 9)
+        #expect(MathSymbolCatalog.all.count == 176)
+        #expect(MathSymbolCatalog.filter(category: .operators, query: "").count == 30)
+        #expect(MathSymbolCatalog.filter(category: .relations, query: "").count == 23)
+        #expect(MathSymbolCatalog.filter(category: .arrows, query: "").count == 13)
+        #expect(MathSymbolCatalog.filter(category: .logic, query: "").count == 14)
+        #expect(MathSymbolCatalog.filter(category: .sets, query: "").count == 24)
+        #expect(MathSymbolCatalog.filter(category: .calculus, query: "").count == 23)
+        #expect(MathSymbolCatalog.filter(category: .matrices, query: "").count == 13)
+        #expect(MathSymbolCatalog.filter(category: .greek, query: "").count == 36)
+
+        #expect(Set(MathSymbolCatalog.all.map(\.id)).count == MathSymbolCatalog.all.count)
+        #expect(MathSymbolCatalog.all.allSatisfy { !$0.latex.contains(", \\;") })
+
+        let relations = Set(MathSymbolCatalog.filter(category: .relations, query: "").map(\.latex))
+        #expect(relations.isSuperset(of: ["<", ">", "\\le", "\\ge"]))
+
+        let sets = Set(MathSymbolCatalog.filter(category: .sets, query: "").map(\.latex))
+        #expect(sets.isSuperset(of: ["\\cup", "\\cap"]))
+
+        let greek = Set(MathSymbolCatalog.filter(category: .greek, query: "").map(\.latex))
+        #expect(greek.isSuperset(of: ["\\alpha", "\\beta", "\\delta", "\\Delta"]))
+
+        let calculus = Set(MathSymbolCatalog.filter(category: .calculus, query: "").map(\.latex))
+        #expect(calculus.isSuperset(of: ["\\sup", "\\inf"]))
 
         let matrixMatches = MathSymbolCatalog.filter(category: .all, query: "determinant")
         #expect(matrixMatches.count == 1)
         #expect(matrixMatches[0].insertionText.hasPrefix("$$\\begin{vmatrix}"))
 
         let limit = MathSymbolCatalog.filter(category: .calculus, query: "limit").first
-        #expect(limit?.insertionText == "$\\lim_{x \\to c} f(x)$")
+        #expect(limit?.insertionText == "$\\lim_{x \\to c}$")
+
+        let leq = MathSymbolCatalog.filter(category: .relations, query: "less or equal").first
+        #expect(leq?.insertionText == "$\\le$")
+    }
+
+    @Test("SymbolCategoryWrapLayout wraps category pills within popover width without overflow")
+    func symbolCategoryWrapLayoutGeometry() {
+        let empty = SymbolCategoryWrapLayout.computeFrames(
+            for: [],
+            maxWidth: 388,
+            horizontalSpacing: 4,
+            verticalSpacing: 4
+        )
+        #expect(empty.frames.isEmpty)
+        #expect(empty.totalSize == .zero)
+
+        let widths: [CGFloat] = [34, 72, 68, 56, 48, 42, 64, 64, 52]
+        let sizes = widths.map { CGSize(width: $0, height: 22) }
+        let result = SymbolCategoryWrapLayout.computeFrames(
+            for: sizes,
+            maxWidth: 388,
+            horizontalSpacing: 4,
+            verticalSpacing: 4
+        )
+
+        #expect(result.frames.count == 9)
+        #expect(Set(result.frames.map(\.minY)).count == 2)
+        #expect(result.frames.allSatisfy { $0.maxX <= 388 })
+        #expect(result.totalSize.height == 48)
+        #expect(result.totalSize.width <= 388)
     }
 }

@@ -309,4 +309,77 @@ struct ImportExportTests {
         let payloads = await mock.restoredPayloads
         #expect(payloads == [exported])
     }
+
+    @Test("ImportExportViewModel locks export and import to lockedDeckId when provided")
+    @MainActor
+    func lockedDeckScoping() async throws {
+        let deck1 = Deck(id: "d1", title: "Topology", category: "Topology")
+        let deck2 = Deck(id: "d2", title: "Algebra", category: "Algebra")
+        let mock = MockIOClient(
+            stubExport: ExportResult(filename: "topology.md", content: "# Topology", mimeType: "text/markdown"),
+            stubImport: ImportResult(
+                deck: deck1,
+                importedCount: 1,
+                cards: [Flashcard(id: "c1", deckId: "d1", front: "F", back: "B")]
+            )
+        )
+
+        let vm = ImportExportViewModel(
+            decks: [deck1, deck2],
+            initialDeckId: "d2",
+            lockedDeckId: "d1",
+            initialTab: .export,
+            client: mock
+        )
+        #expect(vm.isDeckLocked)
+        #expect(vm.lockedDeck?.id == "d1")
+        #expect(vm.exportDeckId == "d1")
+        #expect(vm.importTarget == .existing("d1"))
+
+        // Even if exportDeckId or importTarget is mutated, lockedDeckId remains authoritative.
+        vm.exportDeckId = "d2"
+        await vm.loadExportPreview()
+        let exports = await mock.exportedRequests
+        #expect(exports.count == 1)
+        #expect(exports[0].deckId == "d1")
+
+        vm.activeTab = .import
+        vm.importTarget = .newDeck
+        vm.newDeckTitle = "Ignored Title"
+        vm.newDeckCategory = "Ignored Category"
+        vm.importFormat = .csv
+        vm.importContent = "Front,Back\nA,B"
+        #expect(vm.canImport)
+
+        let textResult = await vm.performImport()
+        #expect(textResult?.deck.id == "d1")
+        let imports = await mock.importedRequests
+        #expect(imports.count == 1)
+        #expect(imports[0].targetDeckId == "d1")
+        #expect(imports[0].newDeckTitle == nil)
+        #expect(imports[0].category == nil)
+
+        // APKG import also stays scoped to lockedDeckId.
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("locked-\(UUID().uuidString).apkg")
+        let binaryPayload = Data([0x50, 0x4b, 0x03, 0x04])
+        try binaryPayload.write(to: tempURL)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        try vm.loadImportedFile(from: tempURL)
+        _ = await vm.performImport()
+        let apkgCalls = await mock.apkgRequests
+        #expect(apkgCalls.count == 1)
+        #expect(apkgCalls[0].deckId == "d1")
+        #expect(apkgCalls[0].deckName == nil)
+
+        // Unknown or nil lockedDeckId stays unlocked.
+        let unlockedVM = ImportExportViewModel(decks: [deck1, deck2], lockedDeckId: nil, client: mock)
+        #expect(!unlockedVM.isDeckLocked)
+        #expect(unlockedVM.lockedDeck == nil)
+
+        let unknownLockedVM = ImportExportViewModel(decks: [deck1, deck2], lockedDeckId: "missing", client: mock)
+        #expect(!unknownLockedVM.isDeckLocked)
+        #expect(unknownLockedVM.lockedDeck == nil)
+    }
 }

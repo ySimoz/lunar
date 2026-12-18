@@ -5,7 +5,12 @@ import SwiftUI
 final class LunarAppDelegate: NSObject, NSApplicationDelegate {
     let menuBarController = PomodoroMenuBarController()
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        SearchFocusController.shared.install()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        SearchFocusController.shared.teardown()
         menuBarController.teardown()
     }
 }
@@ -91,7 +96,7 @@ final class PomodoroMenuBarController: NSObject {
     private func createStatusItem() -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            let image = NSImage(systemSymbolName: "timer", accessibilityDescription: "Pomodoro Timer")
+            let image = NSImage(systemSymbolName: "timer", accessibilityDescription: l10n.focusTimerTitle)
             image?.isTemplate = true
             button.image = image
             button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -157,6 +162,7 @@ struct LunarApp: App {
                 startupError = error.localizedDescription
             }
         }
+        SearchFocusController.shared.install()
         NativeMenuLocalizer.shared.apply(language: libraryVM.l10n.lang)
         appDelegate.menuBarController.configure(with: pomodoroVM, l10n: libraryVM.l10n)
 
@@ -201,12 +207,14 @@ struct LunarApp: App {
             CommandGroup(after: .newItem) {
                 Divider()
                 Button("\(libraryVM.l10n.importAction)...") {
+                    libraryVM.requestedImportExportDeckId = nil
                     libraryVM.requestedImportExportTab = .import
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(coreClient == nil)
 
                 Button("\(libraryVM.l10n.exportAction)...") {
+                    libraryVM.requestedImportExportDeckId = nil
                     libraryVM.requestedImportExportTab = .export
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])

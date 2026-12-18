@@ -69,4 +69,78 @@ struct AudioAndMenuLocalizationTests {
         #expect(L10n(.it).locale.identifier == "it")
         #expect(L10n(.en).locale.identifier == "en")
     }
+
+    @Test("L10n covers card creation, inspector, transfer, analytics, import/export, and grapher in Italian and English")
+    func fullItalianAndEnglishCoverage() {
+        let it = L10n(.it)
+        let en = L10n(.en)
+
+        // Card editor & preview
+        #expect(it.previewLabel == "Anteprima")
+        #expect(en.previewLabel == "Preview")
+        #expect(it.tagsField == "Etichette")
+        #expect(en.tagsField == "Tags")
+        #expect(it.progressiveLayersHeading == "Passaggi progressivi")
+        #expect(en.progressiveLayersHeading == "Progressive Layers")
+        #expect(it.chapterDisplay("General") == "Generale")
+        #expect(en.chapterDisplay("General") == "General")
+        #expect(it.chapterDisplay("Contratti") == "Contratti")
+        #expect(it.selectedCount(1) == "1 selezionata")
+        #expect(it.selectedCount(3) == "3 selezionate")
+
+        // Interval formatting
+        #expect(it.formatIntervalDays(0) == "< 1g")
+        #expect(it.formatIntervalDays(1) == "1g")
+        #expect(it.formatIntervalDays(6) == "6g")
+        #expect(it.formatIntervalDays(30) == "1 mese")
+        #expect(it.formatIntervalDays(60) == "2 mesi")
+        #expect(it.formatIntervalDays(365) == "1 anno")
+        #expect(it.formatIntervalDays(730) == "2 anni")
+        #expect(en.formatIntervalDays(1) == "1d")
+        #expect(en.formatIntervalDays(30) == "1mo")
+        #expect(en.formatIntervalDays(365) == "1y")
+
+        // MathSymbolCatalog localization & bilingual search
+        #expect(MathSymbolCategory.calculus.label(in: it) == "Analisi")
+        #expect(MathSymbolCategory.calculus.label(in: en) == "Calculus")
+        #expect(MathSymbolCategory.relations.label(in: it) == "Relazioni")
+        #expect(MathSymbolCategory.relations.label(in: en) == "Relations")
+        #expect(MathSymbolCategory.arrows.label(in: it) == "Frecce")
+        #expect(MathSymbolCategory.arrows.label(in: en) == "Arrows")
+        #expect(MathSymbolCategory.logic.label(in: it) == "Logica")
+        #expect(MathSymbolCategory.logic.label(in: en) == "Logic")
+        #expect(MathSymbolCategory.sets.label(in: it) == "Insiemi")
+        #expect(MathSymbolCategory.sets.label(in: en) == "Sets")
+        #expect(MathSymbolCategory.matrices.label(in: it) == "Matrici")
+        #expect(MathSymbolCategory.matrices.label(in: en) == "Matrices")
+        #expect(MathSymbolCategory.greek.label(in: it) == "Greco")
+        #expect(MathSymbolCategory.greek.label(in: en) == "Greek")
+        #expect(MathSymbolCategory.operators.label(in: it) == "Operatori")
+        #expect(MathSymbolCategory.operators.label(in: en) == "Operators")
+        let italianIntegral = MathSymbolCatalog.filter(category: .calculus, query: "integrale")
+        #expect(italianIntegral.count == 5)
+        #expect(italianIntegral.first?.localizedName(in: it).contains("Integrale") == true)
+        #expect(MathSymbolCatalog.filter(category: .calculus, query: "integral").count == 5)
+        #expect(MathSymbolCatalog.filter(category: .relations, query: "maggiore").count == 3)
+
+        // Analytics & Grapher enums
+        #expect(CardInspectorFilter.all.label(in: it) == "Tutte")
+        #expect(CardInspectorFilter.due.label(in: it) == "In scadenza")
+        #expect(CardInspectorFilter.lowEase.label(in: it) == "Bassa facilità")
+        #expect(CardInspectorFilter.lowEase.label(in: en) == "Low Ease")
+
+        #expect(GraphPointKind.xIntercept.label(in: it) == "Intercetta x")
+        #expect(GraphPointKind.yIntercept.label(in: it) == "Intercetta y")
+        #expect(GraphPointKind.intersection.label(in: it) == "Intersezione")
+        #expect(GraphPointKind.intersection.label(in: en) == "Intersection")
+
+        // Transfer, Inspector, Import/Export & Grapher UI
+        #expect(it.moveCardsTitle(1) == "Sposta scheda")
+        #expect(it.moveCardsTitle(4) == "Sposta 4 schede")
+        #expect(it.schedulingHeading == "Programmazione")
+        #expect(it.dailyActivityTitle == "Attività giornaliera")
+        #expect(it.skipDuplicateCards == "Salta schede duplicate")
+        #expect(it.equationsHeading == "Equazioni")
+        #expect(it.paletteConstants == "Costanti")
+    }
 }

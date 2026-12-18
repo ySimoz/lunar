@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// root & intersection snapping, region selection, PNG/JPEG export, and symbolic CAS console.
 public struct GrapherView: View {
     @Bindable var grapherVM: GrapherViewModel
+    public let l10n: L10n
 
     @State private var hoverPoint: CGPoint?
     @State private var canvasSize: CGSize = .zero
@@ -28,8 +29,9 @@ public struct GrapherView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(grapherVM: GrapherViewModel) {
+    public init(grapherVM: GrapherViewModel, l10n: L10n = L10n(.en)) {
         self.grapherVM = grapherVM
+        self.l10n = l10n
     }
 
     public var body: some View {
@@ -58,7 +60,7 @@ public struct GrapherView: View {
     private var equationSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: LunarTokens.space2) {
-                Text("Equations")
+                Text(l10n.equationsHeading)
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
 
@@ -66,7 +68,7 @@ public struct GrapherView: View {
                     grapherVM.addEmptyEquation()
                     activeEquationID = grapherVM.equations.last?.id
                 } label: {
-                    Label("Add", systemImage: "plus")
+                    Label(l10n.addAction, systemImage: "plus")
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.bordered)
@@ -84,6 +86,7 @@ public struct GrapherView: View {
                                     entry: $entry,
                                     curveColor: curveColor(for: entry.colorIndex),
                                     editorRegistry: editorRegistry,
+                                    l10n: l10n,
                                     onFocus: {
                                         activeEquationID = entry.id
                                     },
@@ -117,7 +120,7 @@ public struct GrapherView: View {
     private var parameterSection: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space2) {
             HStack {
-                Text("Parameters")
+                Text(l10n.parametersHeading)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -128,6 +131,7 @@ public struct GrapherView: View {
                 ParameterSliderRow(
                     parameter: param,
                     accentColor: LunarTokens.accent(for: colorScheme),
+                    l10n: l10n,
                     onValueChange: { newValue in
                         grapherVM.setParameterValue(name: param.name, value: newValue)
                     },
@@ -282,6 +286,7 @@ public struct GrapherView: View {
             }
 
             GrapherHUD(
+                l10n: l10n,
                 canCopyImage: hasVisibleEquation,
                 didCopyImage: didCopyGraphImage,
                 isSelectingRegion: isSelectingRegion,
@@ -635,7 +640,7 @@ public struct GrapherView: View {
         VStack(spacing: 0) {
             if grapherVM.isConsoleExpanded && !grapherVM.casHistory.isEmpty {
                 HStack(spacing: LunarTokens.space2) {
-                    Text("Console")
+                    Text(l10n.consoleHeading)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
 
@@ -646,7 +651,7 @@ public struct GrapherView: View {
 
                     Spacer()
 
-                    Button("Clear") {
+                    Button(l10n.clearAction) {
                         grapherVM.casHistory.removeAll()
                     }
                     .buttonStyle(.borderless)
@@ -663,7 +668,7 @@ public struct GrapherView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("Collapse console")
+                    .help(l10n.collapseConsoleHelp)
                 }
                 .padding(.horizontal, LunarTokens.space4)
                 .padding(.vertical, LunarTokens.space2)
@@ -680,7 +685,7 @@ public struct GrapherView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: LunarTokens.space2) {
                             ForEach(grapherVM.casHistory) { entry in
-                                CASHistoryRow(entry: entry) { expr in
+                                CASHistoryRow(entry: entry, l10n: l10n) { expr in
                                     grapherVM.addPlottedEquation(expr)
                                 }
                                 .id(entry.id)
@@ -709,7 +714,7 @@ public struct GrapherView: View {
                     .foregroundStyle(.secondary)
 
                 TextField("", text: $grapherVM.casInput)
-                    .accessibilityLabel("CAS input")
+                    .accessibilityLabel(l10n.casInputAccessibility)
                     .font(.system(size: 12, design: .monospaced))
                     .textFieldStyle(.plain)
                     .onSubmit {
@@ -723,7 +728,7 @@ public struct GrapherView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("History (\(grapherVM.casHistory.count))")
+                            Text(l10n.historyCount(grapherVM.casHistory.count))
                                 .font(.system(size: 11, weight: .medium))
                                 .monospacedDigit()
                             Image(systemName: "chevron.up")
@@ -734,7 +739,7 @@ public struct GrapherView: View {
                     .buttonStyle(.borderless)
                 }
 
-                Button("Run") {
+                Button(l10n.runAction) {
                     grapherVM.submitCAS()
                 }
                 .buttonStyle(LunarPrimaryButtonStyle(compact: true))
@@ -995,6 +1000,7 @@ private struct CropSelectionOverlay: View {
 }
 
 private struct GrapherHUD: View {
+    let l10n: L10n
     let canCopyImage: Bool
     let didCopyImage: Bool
     let isSelectingRegion: Bool
@@ -1034,16 +1040,16 @@ private struct GrapherHUD: View {
                 }
                 .disabled(isSelectionLocked)
                 .opacity(isSelectionLocked ? 0.4 : 1.0)
-                .help("Zoom in")
+                .help(l10n.zoomInHelp)
 
                 Button(action: onZoomOut) {
                     Image(systemName: "minus.magnifyingglass")
                 }
                 .disabled(isSelectionLocked)
                 .opacity(isSelectionLocked ? 0.4 : 1.0)
-                .help("Zoom out")
+                .help(l10n.zoomOutHelp)
 
-                Button("Reset", action: onReset)
+                Button(l10n.resetTimer, action: onReset)
                     .disabled(isSelectionLocked)
                     .opacity(isSelectionLocked ? 0.4 : 1.0)
 
@@ -1055,38 +1061,38 @@ private struct GrapherHUD: View {
                     HStack(spacing: 4) {
                         Image(systemName: isSelectionLocked ? "xmark" : "crop")
                             .font(.system(size: 11, weight: .medium))
-                        Text(isSelectionLocked ? "Deselect" : "Select")
+                        Text(isSelectionLocked ? l10n.deselectAction : l10n.selectAction)
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(isSelectionLocked ? .primary : .secondary)
                 }
                 .disabled(!canCopyImage && !isSelectionLocked)
-                .help(isSelectionLocked ? "Cancel region selection (Esc)" : "Drag on canvas to select an export region")
+                .help(isSelectionLocked ? l10n.cancelSelectionHelp : l10n.selectRegionHelp)
 
                 Button(action: onCopyImage) {
                     HStack(spacing: 4) {
                         Image(systemName: didCopyImage ? "checkmark" : "doc.on.clipboard")
                             .font(.system(size: 11, weight: .medium))
-                        Text(didCopyImage ? "Copied" : "Copy")
+                        Text(didCopyImage ? l10n.copiedAction : l10n.copyAction)
                             .font(.system(size: 12, weight: .medium))
                     }
                 }
                 .disabled(!canRunCaptureAction)
                 .opacity((isSelectionLocked && !hasCropSelection) ? 0.4 : 1.0)
-                .help(hasCropSelection ? "Copy selected region as PNG" : "Copy visible graph as PNG")
+                .help(hasCropSelection ? l10n.copyRegionHelp : l10n.copyGraphHelp)
 
                 Menu {
-                    Button("Save as PNG…") {
+                    Button(l10n.saveAsPNG) {
                         onExportImage(.png)
                     }
-                    Button("Save as JPEG…") {
+                    Button(l10n.saveAsJPEG) {
                         onExportImage(.jpeg)
                     }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 11, weight: .medium))
-                        Text("Export")
+                        Text(l10n.exportAction)
                             .font(.system(size: 12, weight: .medium))
                     }
                 }
@@ -1094,7 +1100,7 @@ private struct GrapherHUD: View {
                 .fixedSize()
                 .disabled(!canRunCaptureAction)
                 .opacity((isSelectionLocked && !hasCropSelection) ? 0.4 : 1.0)
-                .help(hasCropSelection ? "Save selected region as PNG or JPEG" : "Save graph as PNG or JPEG")
+                .help(hasCropSelection ? l10n.exportRegionHelp : l10n.exportGraphHelp)
 
                 Divider()
                     .frame(height: 16)
@@ -1107,7 +1113,7 @@ private struct GrapherHUD: View {
                 .disabled(isSelectionLocked)
                 .opacity(isSelectionLocked ? 0.4 : 1.0)
                 .background(PaletteAnchorView(onAttach: onAttachPaletteButton))
-                .help("Insert constants, functions & inequalities")
+                .help(l10n.insertFunctionsHelp)
             }
             .buttonStyle(.bordered)
             .padding(LunarTokens.space2)
@@ -1118,13 +1124,13 @@ private struct GrapherHUD: View {
             }
 
             if isFunctionPaletteOpen {
-                GrapherFunctionPalettePanel(onInsert: onInsertSnippet)
+                GrapherFunctionPalettePanel(l10n: l10n, onInsert: onInsertSnippet)
                     .background(PaletteAnchorView(onAttach: onAttachPalettePanel))
             }
 
             if isSelectionLocked {
                 HStack(spacing: 6) {
-                    Text(hasCropSelection ? "Region selected — Copy or Export (Esc to deselect)" : "Drag to select region · Esc to cancel")
+                    Text(hasCropSelection ? l10n.regionSelectedHint : l10n.dragToSelectHint)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.primary)
 
@@ -1140,7 +1146,7 @@ private struct GrapherHUD: View {
                             )
                     }
                     .buttonStyle(.borderless)
-                    .help("Deselect region (Esc)")
+                    .help(l10n.deselectRegionHelp)
                 }
                 .padding(.horizontal, LunarTokens.space2)
                 .padding(.vertical, 4)
@@ -1153,7 +1159,7 @@ private struct GrapherHUD: View {
 
             if let point = highlightedPoint {
                 HStack(spacing: 6) {
-                    Text(point.kind.label)
+                    Text(point.kind.label(in: l10n))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.primary)
                     Text(GraphFeatureSolver.formatPoint(x: point.x, y: point.y))
@@ -1190,6 +1196,7 @@ private struct GrapherHUD: View {
 private struct ParameterSliderRow: View {
     let parameter: GraphParameter
     let accentColor: Color
+    let l10n: L10n
     let onValueChange: (Double) -> Void
     let onBoundsChange: (Double, Double, Double) -> Void
     let onReset: () -> Void
@@ -1217,19 +1224,19 @@ private struct ParameterSliderRow: View {
                 Spacer()
 
                 Menu {
-                    Button("Natural (0, 1, 2…)") {
+                    Button(l10n.paramPresetNatural) {
                         onBoundsChange(0, max(10, parameter.max), 1)
                     }
-                    Button("Integers (…, -1, 0, 1, …)") {
+                    Button(l10n.paramPresetIntegers) {
                         onBoundsChange(-10, 10, 1)
                     }
-                    Button("Step 2 (0, 2, 4…)") {
+                    Button(l10n.paramPresetStep2) {
                         onBoundsChange(0, 20, 2)
                     }
 
                     Divider()
 
-                    Menu("Step") {
+                    Menu(l10n.paramStepLabel) {
                         ForEach([0.05, 0.1, 0.5, 1.0, 2.0], id: \.self) { step in
                             Button(GraphFeatureSolver.formatCoordinate(step)) {
                                 onBoundsChange(parameter.min, parameter.max, step)
@@ -1237,7 +1244,7 @@ private struct ParameterSliderRow: View {
                         }
                     }
 
-                    Menu("Range") {
+                    Menu(l10n.paramRangeLabel) {
                         Button("−10 … 10") { onBoundsChange(-10, 10, parameter.step) }
                         Button("−5 … 5") { onBoundsChange(-5, 5, parameter.step) }
                         Button("0 … 10") { onBoundsChange(0, 10, parameter.step) }
@@ -1247,14 +1254,14 @@ private struct ParameterSliderRow: View {
 
                     Divider()
 
-                    Button("Edit range & step…") {
+                    Button(l10n.editRangeAndStep) {
                         minText = GraphFeatureSolver.formatCoordinate(parameter.min)
                         maxText = GraphFeatureSolver.formatCoordinate(parameter.max)
                         stepText = GraphFeatureSolver.formatCoordinate(parameter.step)
                         isEditingBounds = true
                     }
 
-                    Button("Reset", action: onReset)
+                    Button(l10n.resetTimer, action: onReset)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 12, weight: .medium))
@@ -1280,17 +1287,17 @@ private struct ParameterSliderRow: View {
                     HStack(spacing: LunarTokens.space2) {
                         boundField(label: "Min", text: $minText)
                         boundField(label: "Max", text: $maxText)
-                        boundField(label: "Step", text: $stepText)
+                        boundField(label: l10n.paramStepLabel, text: $stepText)
                     }
                     HStack(spacing: LunarTokens.space2) {
                         Spacer()
-                        Button("Cancel") {
+                        Button(l10n.cancel) {
                             isEditingBounds = false
                         }
                         .buttonStyle(.borderless)
                         .font(.system(size: 11))
 
-                        Button("Apply") {
+                        Button(l10n.applyAction) {
                             commitBounds()
                         }
                         .buttonStyle(LunarPrimaryButtonStyle(compact: true))
@@ -1400,63 +1407,66 @@ private final class EquationEditorRegistry {
 }
 
 private struct GrapherFunctionPalettePanel: View {
+    let l10n: L10n
     let onInsert: (GraphPaletteSnippet) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private let groups: [(title: String, items: [GraphPaletteSnippet])] = [
-        ("Constants", [
-            GraphPaletteSnippet("π", "pi"),
-            GraphPaletteSnippet("e", "e"),
-            GraphPaletteSnippet("φ", "phi")
-        ]),
-        ("Inequalities & Domain", [
-            GraphPaletteSnippet("=", " = "),
-            GraphPaletteSnippet("≤", " <= "),
-            GraphPaletteSnippet("≥", " >= "),
-            GraphPaletteSnippet("<", " < "),
-            GraphPaletteSnippet(">", " > "),
-            GraphPaletteSnippet("{x > 0}", " {x > 0}"),
-            GraphPaletteSnippet("{a ≤ x ≤ b}", " {-2 <= x <= 2}")
-        ]),
-        ("Powers & Roots", [
-            GraphPaletteSnippet("x²", "^2", emptyRowText: "x^2"),
-            GraphPaletteSnippet("x³", "^3", emptyRowText: "x^3"),
-            GraphPaletteSnippet("xⁿ", "^()", cursorBackOffset: 1, emptyRowText: "x^()"),
-            GraphPaletteSnippet("√", "sqrt()", cursorBackOffset: 1),
-            GraphPaletteSnippet("ⁿ√", "^(1/)", cursorBackOffset: 1, emptyRowText: "x^(1/)"),
-            GraphPaletteSnippet("|x|", "||", cursorBackOffset: 1)
-        ]),
-        ("Logarithms & Exp", [
-            GraphPaletteSnippet("ln", "ln()", cursorBackOffset: 1),
-            GraphPaletteSnippet("log₁₀", "log()", cursorBackOffset: 1),
-            GraphPaletteSnippet("logₐ(x)", "log_()", cursorBackOffset: 2),
-            GraphPaletteSnippet("eˣ", "e^()", cursorBackOffset: 1)
-        ]),
-        ("Trig & Hyperbolic", [
-            GraphPaletteSnippet("sin", "sin()", cursorBackOffset: 1),
-            GraphPaletteSnippet("cos", "cos()", cursorBackOffset: 1),
-            GraphPaletteSnippet("tan", "tan()", cursorBackOffset: 1),
-            GraphPaletteSnippet("csc", "csc()", cursorBackOffset: 1),
-            GraphPaletteSnippet("sec", "sec()", cursorBackOffset: 1),
-            GraphPaletteSnippet("cot", "cot()", cursorBackOffset: 1),
-            GraphPaletteSnippet("asin", "asin()", cursorBackOffset: 1),
-            GraphPaletteSnippet("acos", "acos()", cursorBackOffset: 1),
-            GraphPaletteSnippet("atan", "atan()", cursorBackOffset: 1),
-            GraphPaletteSnippet("sinh", "sinh()", cursorBackOffset: 1),
-            GraphPaletteSnippet("cosh", "cosh()", cursorBackOffset: 1),
-            GraphPaletteSnippet("tanh", "tanh()", cursorBackOffset: 1)
-        ]),
-        ("Bounds & Rounding", [
-            GraphPaletteSnippet("abs", "abs()", cursorBackOffset: 1),
-            GraphPaletteSnippet("min", "min(, )", cursorBackOffset: 3),
-            GraphPaletteSnippet("max", "max(, )", cursorBackOffset: 3),
-            GraphPaletteSnippet("mod", "mod(, )", cursorBackOffset: 3),
-            GraphPaletteSnippet("floor", "floor()", cursorBackOffset: 1),
-            GraphPaletteSnippet("ceil", "ceil()", cursorBackOffset: 1),
-            GraphPaletteSnippet("round", "round()", cursorBackOffset: 1)
-        ])
-    ]
+    private var groups: [(title: String, items: [GraphPaletteSnippet])] {
+        [
+            (l10n.paletteConstants, [
+                GraphPaletteSnippet("π", "pi"),
+                GraphPaletteSnippet("e", "e"),
+                GraphPaletteSnippet("φ", "phi")
+            ]),
+            (l10n.paletteInequalities, [
+                GraphPaletteSnippet("=", " = "),
+                GraphPaletteSnippet("≤", " <= "),
+                GraphPaletteSnippet("≥", " >= "),
+                GraphPaletteSnippet("<", " < "),
+                GraphPaletteSnippet(">", " > "),
+                GraphPaletteSnippet("{x > 0}", " {x > 0}"),
+                GraphPaletteSnippet("{a ≤ x ≤ b}", " {-2 <= x <= 2}")
+            ]),
+            (l10n.palettePowersRoots, [
+                GraphPaletteSnippet("x²", "^2", emptyRowText: "x^2"),
+                GraphPaletteSnippet("x³", "^3", emptyRowText: "x^3"),
+                GraphPaletteSnippet("xⁿ", "^()", cursorBackOffset: 1, emptyRowText: "x^()"),
+                GraphPaletteSnippet("√", "sqrt()", cursorBackOffset: 1),
+                GraphPaletteSnippet("ⁿ√", "^(1/)", cursorBackOffset: 1, emptyRowText: "x^(1/)"),
+                GraphPaletteSnippet("|x|", "||", cursorBackOffset: 1)
+            ]),
+            (l10n.paletteLogExp, [
+                GraphPaletteSnippet("ln", "ln()", cursorBackOffset: 1),
+                GraphPaletteSnippet("log₁₀", "log()", cursorBackOffset: 1),
+                GraphPaletteSnippet("logₐ(x)", "log_()", cursorBackOffset: 2),
+                GraphPaletteSnippet("eˣ", "e^()", cursorBackOffset: 1)
+            ]),
+            (l10n.paletteTrig, [
+                GraphPaletteSnippet("sin", "sin()", cursorBackOffset: 1),
+                GraphPaletteSnippet("cos", "cos()", cursorBackOffset: 1),
+                GraphPaletteSnippet("tan", "tan()", cursorBackOffset: 1),
+                GraphPaletteSnippet("csc", "csc()", cursorBackOffset: 1),
+                GraphPaletteSnippet("sec", "sec()", cursorBackOffset: 1),
+                GraphPaletteSnippet("cot", "cot()", cursorBackOffset: 1),
+                GraphPaletteSnippet("asin", "asin()", cursorBackOffset: 1),
+                GraphPaletteSnippet("acos", "acos()", cursorBackOffset: 1),
+                GraphPaletteSnippet("atan", "atan()", cursorBackOffset: 1),
+                GraphPaletteSnippet("sinh", "sinh()", cursorBackOffset: 1),
+                GraphPaletteSnippet("cosh", "cosh()", cursorBackOffset: 1),
+                GraphPaletteSnippet("tanh", "tanh()", cursorBackOffset: 1)
+            ]),
+            (l10n.paletteBoundsRounding, [
+                GraphPaletteSnippet("abs", "abs()", cursorBackOffset: 1),
+                GraphPaletteSnippet("min", "min(, )", cursorBackOffset: 3),
+                GraphPaletteSnippet("max", "max(, )", cursorBackOffset: 3),
+                GraphPaletteSnippet("mod", "mod(, )", cursorBackOffset: 3),
+                GraphPaletteSnippet("floor", "floor()", cursorBackOffset: 1),
+                GraphPaletteSnippet("ceil", "ceil()", cursorBackOffset: 1),
+                GraphPaletteSnippet("round", "round()", cursorBackOffset: 1)
+            ])
+        ]
+    }
 
     private let columns = [GridItem(.adaptive(minimum: 56), spacing: 5)]
 
@@ -1510,6 +1520,7 @@ private struct EquationRow: View {
     @Binding var entry: EquationEntry
     let curveColor: Color
     let editorRegistry: EquationEditorRegistry
+    let l10n: L10n
     let onFocus: () -> Void
     let onDelete: () -> Void
 
@@ -1537,11 +1548,11 @@ private struct EquationRow: View {
                         .frame(width: 10, height: 10)
                 }
                 .buttonStyle(.plain)
-                .help(entry.isVisible ? "Hide curve" : "Show curve")
+                .help(entry.isVisible ? l10n.hideCurveHelp : l10n.showCurveHelp)
 
                 ZStack(alignment: .leading) {
                     if draftExpression.isEmpty {
-                        Text("e.g. y <= x + 2")
+                        Text(l10n.equationPlaceholder)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(.secondary.opacity(0.65))
                             .allowsHitTesting(false)
@@ -1966,6 +1977,7 @@ private struct PaletteAnchorView: NSViewRepresentable {
 
 private struct CASHistoryRow: View {
     let entry: CASHistoryEntry
+    let l10n: L10n
     let onPlot: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -1987,7 +1999,7 @@ private struct CASHistoryRow: View {
                 Spacer()
 
                 if let plottable = entry.plottableExpression {
-                    Button("Plot") {
+                    Button(l10n.plotAction) {
                         onPlot(plottable)
                     }
                     .buttonStyle(.borderless)

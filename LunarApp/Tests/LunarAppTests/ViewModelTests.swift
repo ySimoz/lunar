@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import LunarApp
 
@@ -530,5 +532,42 @@ struct ViewModelTests {
         #expect(finalOrder == [second.id, first.id])
         #expect(coordinator.draggingDeck == nil)
         #expect(coordinator.orderedDeckIds.isEmpty)
+    }
+
+    @Test("BackChevronShape draws two 90-degree segments pointing left")
+    func backChevronShapeGeometry() {
+        #expect(BackChevronShape().path(in: .zero).isEmpty)
+
+        let path = BackChevronShape().path(in: CGRect(x: 0, y: 0, width: 6, height: 12))
+        var points: [CGPoint] = []
+        var moveCount = 0
+        var lineCount = 0
+
+        path.forEach { element in
+            switch element {
+            case .move(let p):
+                moveCount += 1
+                points.append(p)
+            case .line(let p):
+                lineCount += 1
+                points.append(p)
+            default:
+                Issue.record("Unexpected path element in BackChevronShape")
+            }
+        }
+
+        #expect(moveCount == 1)
+        #expect(lineCount == 2)
+        #expect(points.count == 3)
+
+        let top = points[0]
+        let vertex = points[1]
+        let bottom = points[2]
+        #expect(vertex.x < top.x && vertex.x < bottom.x)
+
+        let v1 = CGVector(dx: top.x - vertex.x, dy: top.y - vertex.y)
+        let v2 = CGVector(dx: bottom.x - vertex.x, dy: bottom.y - vertex.y)
+        let dot = v1.dx * v2.dx + v1.dy * v2.dy
+        #expect(abs(dot) < 1e-6)
     }
 }

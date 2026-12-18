@@ -8,6 +8,14 @@ public enum CardInspectorFilter: String, CaseIterable, Identifiable, Sendable {
     case lowEase = "Low Ease"
 
     public var id: String { rawValue }
+
+    public func label(in l10n: L10n) -> String {
+        switch self {
+        case .all: l10n.filterAll
+        case .due: l10n.filterDue
+        case .lowEase: l10n.filterLowEase
+        }
+    }
 }
 
 /// Manages Analytics summary loading (`14d` / `30d`) and card inspector filtering.

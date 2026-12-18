@@ -789,9 +789,10 @@ extension ISO8601DateFormatter {
         return standard.date(from: raw)
     }
 
-    static func lunarShortDate(_ raw: String) -> String {
+    static func lunarShortDate(_ raw: String, locale: Locale = .current) -> String {
         guard !raw.isEmpty, let date = lunarParse(raw) else { return "—" }
         let formatter = DateFormatter()
+        formatter.locale = locale
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter.string(from: date)

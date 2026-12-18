@@ -11,13 +11,17 @@ public struct CardEditorSheet: View {
         case explanation
         case layerContent(String)
 
-        var displayName: String {
+        func displayName(in l10n: L10n) -> String {
             switch self {
-            case .front: "Front"
-            case .back: "Back"
-            case .explanation: "Notes"
-            case .layerContent: "Layer"
+            case .front: l10n.fieldFrontShort
+            case .back: l10n.fieldBackShort
+            case .explanation: l10n.fieldNotesShort
+            case .layerContent: l10n.fieldLayerShort
             }
+        }
+
+        var displayName: String {
+            displayName(in: L10n(.en))
         }
     }
 
@@ -130,9 +134,9 @@ public struct CardEditorSheet: View {
             var layerBlocks: [String] = []
             for (index, layer) in layers.enumerated() {
                 let rawTitle = layer.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                let stepTitle = rawTitle.isEmpty ? "Step \(index + 1)" : rawTitle
+                let stepTitle = rawTitle.isEmpty ? "\(l10n.stepPrefix) \(index + 1)" : rawTitle
                 let stepBody = layer.content.trimmingCharacters(in: .whitespacesAndNewlines)
-                let formattedBody = stepBody.isEmpty ? "_Empty step_" : wrapRawLatexIfNeeded(stepBody)
+                let formattedBody = stepBody.isEmpty ? l10n.emptyStepPlaceholder : wrapRawLatexIfNeeded(stepBody)
                 layerBlocks.append("**\(stepTitle)**\n\(formattedBody)")
             }
             sections.append(layerBlocks.joined(separator: "\n\n"))
@@ -192,7 +196,7 @@ public struct CardEditorSheet: View {
 
     private var headerBar: some View {
         HStack(spacing: LunarTokens.space3) {
-            Text(existingCard == nil ? l10n.newCard : l10n.edit)
+            Text(existingCard == nil ? l10n.newCard : l10n.editCard)
                 .font(.system(size: 16, weight: .semibold))
 
             Spacer()
@@ -214,7 +218,7 @@ public struct CardEditorSheet: View {
                 }
             }
             .buttonStyle(LunarGlassButtonStyle(compact: true))
-            .help("Paste image from clipboard into \(lastActiveField.displayName)")
+            .help(l10n.pasteImageHelp(lastActiveField.displayName(in: l10n)))
 
             Button {
                 showSymbolPopover.toggle()
@@ -229,7 +233,7 @@ public struct CardEditorSheet: View {
             .buttonStyle(LunarGlassButtonStyle(compact: true))
             .keyboardShortcut("k", modifiers: .command)
             .popover(isPresented: $showSymbolPopover, arrowEdge: .bottom) {
-                MathSymbolPopover(activeFieldLabel: lastActiveField.displayName) { markup in
+                MathSymbolPopover(activeFieldLabel: lastActiveField.displayName(in: l10n), l10n: l10n) { markup in
                     insertMarkup(markup, into: lastActiveField)
                 }
             }
@@ -253,7 +257,7 @@ public struct CardEditorSheet: View {
         VStack(alignment: .leading, spacing: LunarTokens.space4) {
             if availableDecks.count > 1 && existingCard == nil {
                 VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                    Text("Deck")
+                    Text(l10n.deckField)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                     LunarMenuPicker(
@@ -282,7 +286,7 @@ public struct CardEditorSheet: View {
 
                         if !activeDeck.chapters.isEmpty {
                             Menu {
-                                Button(l10n.allChapters) { topic = "" }
+                                Button(l10n.uncategorizedChapter) { topic = "" }
                                 Divider()
                                 ForEach(activeDeck.chapters, id: \.self) { chapter in
                                     Button(chapter) { topic = chapter }
@@ -364,7 +368,7 @@ public struct CardEditorSheet: View {
                     }
                     .focused($focusedField, equals: .front)
 
-                CardAttachmentStrip(markdown: $front)
+                CardAttachmentStrip(markdown: $front, l10n: l10n)
             }
             .frame(maxHeight: .infinity)
 
@@ -382,7 +386,7 @@ public struct CardEditorSheet: View {
                     }
                     .focused($focusedField, equals: .back)
 
-                CardAttachmentStrip(markdown: $back)
+                CardAttachmentStrip(markdown: $back, l10n: l10n)
             }
             .frame(maxHeight: .infinity)
         }
@@ -393,7 +397,7 @@ public struct CardEditorSheet: View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
             VStack(alignment: .leading, spacing: LunarTokens.space2) {
                 HStack {
-                    Text("Progressive Layers")
+                    Text(l10n.progressiveLayersHeading)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -424,7 +428,7 @@ public struct CardEditorSheet: View {
                                 VStack(alignment: .leading, spacing: LunarTokens.space2) {
                                     HStack {
                                         TextField("", text: $layer.title, prompt: Text(""))
-                                            .accessibilityLabel("Step title")
+                                            .accessibilityLabel(l10n.stepTitleField)
                                             .font(.system(size: 12, weight: .medium))
                                             .textFieldStyle(.roundedBorder)
                                         Button {
@@ -468,16 +472,16 @@ public struct CardEditorSheet: View {
                     }
                     .focused($focusedField, equals: .explanation)
 
-                CardAttachmentStrip(markdown: $explanation)
+                CardAttachmentStrip(markdown: $explanation, l10n: l10n)
             }
             .frame(maxHeight: .infinity)
 
             VStack(alignment: .leading, spacing: LunarTokens.space1) {
-                Text("Tags")
+                Text(l10n.tagsField)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 TextField("", text: $tagsText, prompt: Text(""))
-                    .accessibilityLabel("Tags")
+                    .accessibilityLabel(l10n.tagsField)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
             }
@@ -490,7 +494,7 @@ public struct CardEditorSheet: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: LunarTokens.space4) {
-                Text("Preview")
+                Text(l10n.previewLabel)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
 
@@ -570,12 +574,12 @@ public struct CardEditorSheet: View {
             existingMarkdown: activeFieldMarkdown(),
             ignoreIfPlainTextPresent: false
         ) else {
-            showClipboardNotice("No image on clipboard")
+            showClipboardNotice(l10n.noImageOnClipboard)
             return
         }
 
         insertMarkup(attachment.markdownTag, into: lastActiveField, separator: "\n\n")
-        showClipboardNotice("Attached \(attachment.label) to \(lastActiveField.displayName)")
+        showClipboardNotice(l10n.attachedImageNotice(label: attachment.label, fieldName: lastActiveField.displayName(in: l10n)))
     }
 
     private func insertMarkup(_ markup: String, into field: ActiveField, separator: String = " ") {
@@ -656,6 +660,7 @@ public struct CardEditorSheet: View {
 
 private struct CardAttachmentStrip: View {
     @Binding var markdown: String
+    let l10n: L10n
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -702,7 +707,7 @@ private struct CardAttachmentStrip: View {
                                     .padding(4)
                             }
                             .buttonStyle(.borderless)
-                            .help("Remove image")
+                            .help(l10n.removeImageHelp)
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)

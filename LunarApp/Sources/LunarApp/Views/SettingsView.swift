@@ -139,7 +139,7 @@ public struct SettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: LunarTokens.space2) {
-                Text(l10n.isItalian ? "Anteprima" : "Preview")
+                Text(l10n.previewLabel)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
 
@@ -213,6 +213,7 @@ public struct SettingsView: View {
 
             LabeledContent(l10n.exportAction) {
                 Button(l10n.exportAction) {
+                    libraryVM.requestedImportExportDeckId = nil
                     libraryVM.requestedImportExportTab = .export
                 }
                 .buttonStyle(LunarGlassButtonStyle(compact: true))

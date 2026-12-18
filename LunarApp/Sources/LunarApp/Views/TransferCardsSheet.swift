@@ -11,6 +11,7 @@ public struct TransferCardsSheet: View {
     public let cards: [Flashcard]
     public let sourceDeckId: String
     public let decks: [Deck]
+    public let l10n: L10n
     public let onTransfer: (String, String?) async -> Void
 
     @State private var selectedDeckId: String
@@ -25,11 +26,13 @@ public struct TransferCardsSheet: View {
         cards: [Flashcard],
         sourceDeckId: String,
         decks: [Deck],
+        l10n: L10n = L10n(.en),
         onTransfer: @escaping (String, String?) async -> Void
     ) {
         self.cards = cards
         self.sourceDeckId = sourceDeckId
         self.decks = decks
+        self.l10n = l10n
         self.onTransfer = onTransfer
 
         let initialDeckId = decks.first(where: { $0.id != sourceDeckId })?.id ?? sourceDeckId
@@ -79,7 +82,7 @@ public struct TransferCardsSheet: View {
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: LunarTokens.space3) {
-                Text(cards.count == 1 ? "Move Card" : "Move \(cards.count) Cards")
+                Text(l10n.moveCardsTitle(cards.count))
                     .font(.system(size: 16, weight: .semibold))
                     .monospacedDigit()
                 Spacer()
@@ -90,27 +93,27 @@ public struct TransferCardsSheet: View {
             Divider()
 
             Form {
-                Section("Destination") {
-                    LabeledContent("Deck") {
+                Section(l10n.destinationHeading) {
+                    LabeledContent(l10n.deckField) {
                         LunarMenuPicker(
                             selection: $selectedDeckId,
                             options: decks.map { deck in
-                                (deck.id, deck.id == sourceDeckId ? "\(deck.title) (Current)" : deck.title)
+                                (deck.id, deck.id == sourceDeckId ? l10n.currentDeckSuffix(deck.title) : deck.title)
                             }
                         )
                     }
 
-                    LabeledContent("Chapter") {
+                    LabeledContent(l10n.chapterField) {
                         LunarMenuPicker(
                             selection: $chapterChoice,
-                            options: [(ChapterChoice.general, DeckDetailViewModel.uncategorizedChapterTitle)]
+                            options: [(ChapterChoice.general, l10n.uncategorizedChapter)]
                                 + (selectedDeck?.chapters ?? []).map { (ChapterChoice.existing($0), $0) }
-                                + [(ChapterChoice.createNew, "New Chapter")]
+                                + [(ChapterChoice.createNew, l10n.newChapter)]
                         )
                     }
 
                     if case .createNew = chapterChoice {
-                        TextField("Chapter name", text: $newChapterName, prompt: Text(""))
+                        TextField(l10n.chapterPlaceholder, text: $newChapterName, prompt: Text(""))
                     }
                 }
             }
@@ -122,13 +125,13 @@ public struct TransferCardsSheet: View {
             HStack(spacing: LunarTokens.space3) {
                 Spacer()
 
-                Button("Cancel") {
+                Button(l10n.cancel) {
                     dismiss()
                 }
                 .buttonStyle(LunarGlassButtonStyle())
                 .keyboardShortcut(.cancelAction)
 
-                Button(isSubmitting ? "Moving" : "Move") {
+                Button(isSubmitting ? l10n.movingAction : l10n.moveAction) {
                     isSubmitting = true
                     let targetId = selectedDeckId
                     let topic = resolvedTopic

@@ -71,7 +71,8 @@ public struct AnalyticsView: View {
             CardStatsInspector(
                 card: selectedCard,
                 fontFamily: libraryVM.preferences.fontFamily,
-                fontSize: libraryVM.preferences.fontSize
+                fontSize: libraryVM.preferences.fontSize,
+                l10n: libraryVM.l10n
             ) { card in
                 editingCard = card
             }
@@ -82,10 +83,10 @@ public struct AnalyticsView: View {
                 Button {
                     showInspector.toggle()
                 } label: {
-                    Label("Inspector", systemImage: "sidebar.right")
+                    Label(libraryVM.l10n.inspectorLabel, systemImage: "sidebar.right")
                 }
                 .keyboardShortcut("i", modifiers: .command)
-                .help("Toggle Card Inspector (⌘I)")
+                .help(libraryVM.l10n.toggleInspectorHelp)
             }
         }
         .task(id: statsVM.daysWindow) {
@@ -93,6 +94,10 @@ public struct AnalyticsView: View {
         }
         .onChange(of: libraryVM.libraryRevision) { _, _ in
             Task { await statsVM.load() }
+        }
+        .onChange(of: selectedTab) { _, _ in
+            isCardSearchFocused = false
+            SearchFocusController.shared.resignSearchFocus()
         }
         .background {
             Button("") {
@@ -170,8 +175,8 @@ public struct AnalyticsView: View {
             Divider().frame(height: 36)
             KPIStripCell(
                 label: l10n.statStreak,
-                value: "\(summary.currentStreakDays)d",
-                detail: "\(summary.longestStreakDays)d max",
+                value: l10n.daysShort(summary.currentStreakDays),
+                detail: "\(l10n.daysShort(summary.longestStreakDays)) max",
                 accentValue: summary.currentStreakDays > 0
             )
         }
@@ -182,12 +187,13 @@ public struct AnalyticsView: View {
     // MARK: - Hero Swift Chart
 
     private func dailyTrendCard(_ summary: StatsSummary) -> some View {
-        VStack(alignment: .leading, spacing: LunarTokens.space4) {
+        let l10n = libraryVM.l10n
+        return VStack(alignment: .leading, spacing: LunarTokens.space4) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Daily Activity")
+                    Text(l10n.dailyActivityTitle)
                         .font(.system(size: 14, weight: .semibold))
-                    Text("Reviews completed over the last \(statsVM.daysWindow) days")
+                    Text(l10n.dailyActivitySubtitle(statsVM.daysWindow))
                         .font(.system(size: 12))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -197,23 +203,23 @@ public struct AnalyticsView: View {
 
                 LunarSegmentedControl(
                     selection: $statsVM.daysWindow,
-                    options: [(14, "14d"), (30, "30d")]
+                    options: [(14, l10n.daysShort(14)), (30, l10n.daysShort(30))]
                 )
             }
 
             if summary.dailyActivity.allSatisfy({ $0.reviews == 0 }) {
                 ContentUnavailableView(
-                    "No Reviews in Window",
+                    l10n.noReviewsInWindowTitle,
                     systemImage: "chart.bar",
-                    description: Text("Complete study sessions to see your daily review cadence.")
+                    description: Text(l10n.noReviewsInWindowDescription)
                 )
                 .frame(height: 200)
             } else {
                 Chart(summary.dailyActivity) { day in
                     if let date = day.parsedDate {
                         BarMark(
-                            x: .value("Date", date, unit: .day),
-                            y: .value("Reviews", day.reviews)
+                            x: .value(l10n.chartDateAxis, date, unit: .day),
+                            y: .value(l10n.chartReviewsAxis, day.reviews)
                         )
                         .foregroundStyle(LunarTokens.accent(colorScheme))
                         .cornerRadius(3)
@@ -249,11 +255,6 @@ public struct AnalyticsView: View {
 
     private func memoryPipelineCard(_ pipeline: MasteryPipeline, totalCards: Int) -> some View {
         let total = max(1, totalCards)
-        let masteredFrac = Double(pipeline.masteredCount) / Double(total)
-        let reviewFrac = Double(pipeline.reviewCount) / Double(total)
-        let learningFrac = Double(pipeline.learningCount) / Double(total)
-        let newFrac = Double(pipeline.newCount) / Double(total)
-
         let l10n = libraryVM.l10n
         let accent = LunarTokens.accent(colorScheme)
 
@@ -268,34 +269,33 @@ public struct AnalyticsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            GeometryReader { proxy in
-                let width = proxy.size.width
-                HStack(spacing: 2) {
-                    if pipeline.masteredCount > 0 {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(accent)
-                            .frame(width: max(4, width * masteredFrac))
-                    }
-                    if pipeline.reviewCount > 0 {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(Color.primary.opacity(0.45))
-                            .frame(width: max(4, width * reviewFrac))
-                    }
-                    if pipeline.learningCount > 0 {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(Color.primary.opacity(0.22))
-                            .frame(width: max(4, width * learningFrac))
-                    }
-                    if pipeline.newCount > 0 {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(Color.primary.opacity(0.09))
-                            .frame(width: max(4, width * newFrac))
-                    }
+            Canvas { context, size in
+                let activeSegments: [(count: Int, color: Color)] = [
+                    (pipeline.masteredCount, accent),
+                    (pipeline.reviewCount, Color.primary.opacity(0.45)),
+                    (pipeline.learningCount, Color.primary.opacity(0.22)),
+                    (pipeline.newCount, Color.primary.opacity(0.09))
+                ].filter { $0.count > 0 }
+
+                let spacing: CGFloat = 2
+                var cursorX: CGFloat = 0
+
+                for (index, segment) in activeSegments.enumerated() {
+                    let remainingWidth = size.width - cursorX
+                    guard remainingWidth > 0 else { break }
+
+                    let isLast = index == activeSegments.count - 1
+                    let rawWidth = max(4, size.width * (Double(segment.count) / Double(total)))
+                    let segWidth = isLast ? min(remainingWidth, rawWidth) : min(rawWidth, remainingWidth)
+                    let rect = CGRect(x: cursorX, y: 0, width: segWidth, height: size.height)
+                    let path = Path(roundedRect: rect, cornerRadius: 3, style: .continuous)
+                    context.fill(path, with: .color(segment.color))
+                    cursorX += segWidth + spacing
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 8)
             .background(LunarTokens.hairline(colorScheme), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
 
             HStack(spacing: LunarTokens.space5) {
                 PipelineLegendItem(
@@ -328,12 +328,13 @@ public struct AnalyticsView: View {
     // MARK: - Deck Breakdown
 
     private func deckBreakdownCard(_ rows: [DeckBreakdown]) -> some View {
-        VStack(alignment: .leading, spacing: LunarTokens.space3) {
-            Text("Deck Mastery")
+        let l10n = libraryVM.l10n
+        return VStack(alignment: .leading, spacing: LunarTokens.space3) {
+            Text(l10n.deckMasteryTitle)
                 .font(.system(size: 14, weight: .semibold))
 
             if rows.isEmpty {
-                Text("No decks available.")
+                Text(l10n.noDecksAvailable)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -346,16 +347,20 @@ public struct AnalyticsView: View {
                                     Text(row.title)
                                         .font(.system(size: 13, weight: .medium))
                                         .lineLimit(1)
-                                    Text("\(row.masteredCards) / \(row.totalCards) mastered · \(row.dueCards) due")
-                                        .font(.system(size: 11))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
+                                    Text(l10n.deckMasteryRowDetail(
+                                        mastered: row.masteredCards,
+                                        total: row.totalCards,
+                                        due: row.dueCards
+                                    ))
+                                    .font(.system(size: 11))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
                                 }
                                 .frame(minWidth: 140, alignment: .leading)
 
                                 Spacer()
 
-                                Text("Ease \(String(format: "%.2f", row.averageEase))")
+                                Text(l10n.easeSummary(row.averageEase))
                                     .font(.system(size: 11))
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
@@ -387,6 +392,7 @@ public struct AnalyticsView: View {
     // MARK: - Card Inspector Section
 
     private var cardInspectorSection: some View {
+        let l10n = libraryVM.l10n
         let filtered = StatsViewModel.filterCards(
             libraryVM.allLoadedCards,
             filter: statsVM.inspectorFilter,
@@ -395,61 +401,30 @@ public struct AnalyticsView: View {
 
         return VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack(spacing: LunarTokens.space3) {
-                Text(libraryVM.l10n.isItalian ? "Schede" : "Card Inspector")
+                Text(l10n.isItalian ? "Schede" : "Card Inspector")
                     .font(.system(size: 14, weight: .semibold))
 
                 Spacer()
 
                 LunarSegmentedControl(
                     selection: $statsVM.inspectorFilter,
-                    options: CardInspectorFilter.allCases.map { ($0, $0.rawValue) }
+                    options: CardInspectorFilter.allCases.map { ($0, $0.label(in: l10n)) }
                 )
 
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-
-                    TextField("", text: $statsVM.inspectorSearch, prompt: Text(libraryVM.l10n.searchPlaceholder))
-                        .accessibilityLabel("Filter cards")
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .focused($isCardSearchFocused)
-                        .focusEffectDisabled()
-
-                    if !statsVM.inspectorSearch.isEmpty {
-                        Button {
-                            statsVM.inspectorSearch = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, LunarTokens.space2)
-                .padding(.vertical, 5)
-                .frame(width: 210)
-                .background(
-                    Color.primary.opacity(isCardSearchFocused ? 0.08 : 0.04),
-                    in: RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
+                LunarGlassSearchField(
+                    text: $statsVM.inspectorSearch,
+                    prompt: l10n.searchPlaceholder,
+                    externalFocus: $isCardSearchFocused,
+                    width: 220,
+                    accessibilityLabel: l10n.filterCardsAccessibility
                 )
-                .overlay {
-                    RoundedRectangle(cornerRadius: LunarTokens.controlRadius, style: .continuous)
-                        .strokeBorder(
-                            isCardSearchFocused ? Color.primary.opacity(0.28) : LunarTokens.hairline(colorScheme),
-                            lineWidth: 1
-                        )
-                        .allowsHitTesting(false)
-                }
             }
 
             if filtered.isEmpty {
                 ContentUnavailableView(
-                    libraryVM.l10n.noDecksYet,
+                    l10n.noMatchingCardsTitle,
                     systemImage: "magnifyingglass",
-                    description: Text(libraryVM.l10n.searchPlaceholder)
+                    description: Text(l10n.searchPlaceholder)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -469,12 +444,12 @@ public struct AnalyticsView: View {
 
                                     Spacer()
 
-                                    Text(card.masteryStage.label(in: libraryVM.l10n))
+                                    Text(card.masteryStage.label(in: l10n))
                                         .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 68, alignment: .trailing)
+                                        .frame(width: 86, alignment: .trailing)
 
-                                    Text(card.formattedInterval)
+                                    Text(l10n.formatIntervalDays(card.intervalDays))
                                         .font(.system(size: 11))
                                         .monospacedDigit()
                                         .foregroundStyle(card.isDue() ? LunarTokens.accent(colorScheme) : .secondary)

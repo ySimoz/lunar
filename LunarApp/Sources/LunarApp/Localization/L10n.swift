@@ -91,7 +91,57 @@ public struct L10n: Sendable {
     public var moveAction: String { isItalian ? "Sposta" : "Move" }
     public var clearAction: String { isItalian ? "Pulisci" : "Clear" }
     public func selectedCount(_ count: Int) -> String {
-        isItalian ? "\(count) selezionate" : "\(count) selected"
+        isItalian
+            ? (count == 1 ? "1 selezionata" : "\(count) selezionate")
+            : "\(count) selected"
+    }
+
+    // MARK: - Shared / Common
+    public var deckField: String { isItalian ? "Mazzo" : "Deck" }
+    public var uncategorizedChapter: String { isItalian ? "Generale" : "General" }
+    public func chapterDisplay(_ raw: String) -> String {
+        raw == DeckDetailViewModel.uncategorizedChapterTitle ? uncategorizedChapter : raw
+    }
+    public var cardFallbackTitle: String { isItalian ? "Scheda" : "Card" }
+    public var previewLabel: String { isItalian ? "Anteprima" : "Preview" }
+    public var renameAction: String { isItalian ? "Rinomina" : "Rename" }
+    public var copyAction: String { isItalian ? "Copia" : "Copy" }
+    public var copiedAction: String { isItalian ? "Copiato" : "Copied" }
+    public var applyAction: String { isItalian ? "Applica" : "Apply" }
+    public func daysShort(_ count: Int) -> String {
+        isItalian ? "\(count)g" : "\(count)d"
+    }
+    public func shortDate(_ raw: String) -> String {
+        ISO8601DateFormatter.lunarShortDate(raw, locale: locale)
+    }
+    public func ratingLabel(_ rating: Int) -> String {
+        switch rating {
+        case 1: rateAgain
+        case 2: rateHard
+        case 3: rateGood
+        case 4: rateEasy
+        default: isItalian ? "Voto \(rating)" : "Rate \(rating)"
+        }
+    }
+    public func formatIntervalDays(_ days: Int) -> String {
+        guard isItalian else { return Flashcard.formatIntervalDays(days) }
+        if days <= 0 { return "< 1g" }
+        if days == 1 { return "1g" }
+        if days < 30 { return "\(days)g" }
+        if days < 365 {
+            let rounded = ((Double(days) / 30.0) * 10).rounded() / 10
+            if rounded == 1 { return "1 mese" }
+            if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+                return "\(Int(rounded)) mesi"
+            }
+            return String(format: "%.1f mesi", rounded)
+        }
+        let rounded = ((Double(days) / 365.0) * 10).rounded() / 10
+        if rounded == 1 { return "1 anno" }
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return "\(Int(rounded)) anni"
+        }
+        return String(format: "%.1f anni", rounded)
     }
 
     // MARK: - Today & Library
@@ -282,4 +332,239 @@ public struct L10n: Sendable {
     public var exportBackup: String { isItalian ? "Esporta backup" : "Export Backup" }
     public var restoreBackup: String { isItalian ? "Ripristina backup..." : "Restore Backup..." }
     public var restoreConfirmTitle: String { isItalian ? "Ripristinare il backup?" : "Restore library backup?" }
+
+    // MARK: - Card Editor & Attachments
+    public var fieldFrontShort: String { isItalian ? "Fronte" : "Front" }
+    public var fieldBackShort: String { isItalian ? "Retro" : "Back" }
+    public var fieldNotesShort: String { isItalian ? "Note" : "Notes" }
+    public var fieldLayerShort: String { isItalian ? "Passaggio" : "Layer" }
+    public var progressiveLayersHeading: String { isItalian ? "Passaggi progressivi" : "Progressive Layers" }
+    public var emptyStepPlaceholder: String { isItalian ? "_Passaggio vuoto_" : "_Empty step_" }
+    public var stepTitleField: String { isItalian ? "Titolo passaggio" : "Step title" }
+    public var tagsField: String { isItalian ? "Etichette" : "Tags" }
+    public func pasteImageHelp(_ fieldName: String) -> String {
+        isItalian ? "Incolla immagine dagli appunti in \(fieldName)" : "Paste image from clipboard into \(fieldName)"
+    }
+    public var noImageOnClipboard: String { isItalian ? "Nessuna immagine negli appunti" : "No image on clipboard" }
+    public func attachedImageNotice(label: String, fieldName: String) -> String {
+        isItalian ? "\(label) allegata in \(fieldName)" : "Attached \(label) to \(fieldName)"
+    }
+    public var removeImageHelp: String { isItalian ? "Rimuovi immagine" : "Remove image" }
+
+    // MARK: - Math Symbol Popover
+    public var insertSymbolTitle: String { isItalian ? "Inserisci simbolo" : "Insert Symbol" }
+    public func insertIntoField(_ fieldLabel: String) -> String {
+        isItalian ? "In \(fieldLabel)" : "Into \(fieldLabel)"
+    }
+    public var searchSymbolsPlaceholder: String { isItalian ? "Cerca simboli" : "Search symbols" }
+    public var noMatchingSymbolsTitle: String { isItalian ? "Nessun simbolo trovato" : "No Matching Symbols" }
+    public var noMatchingSymbolsDescription: String {
+        isItalian ? "Prova un’altra parola chiave o categoria." : "Try another keyword or category."
+    }
+
+    // MARK: - Deck Detail, Chapters & Dialogs
+    public var chapterActionsHelp: String { isItalian ? "Azioni capitolo" : "Chapter Actions" }
+    public var moveCardsToGeneral: String { isItalian ? "Sposta schede in Generale" : "Move Cards to General" }
+    public func deleteChapterAndCards(_ count: Int) -> String {
+        isItalian ? "Elimina capitolo e \(cardsCount(count))" : "Delete Chapter & \(cardsCount(count))"
+    }
+    public func deleteEmptyChapterMessage(_ title: String) -> String {
+        isItalian ? "Rimuovi \"\(title)\" da questo mazzo." : "Remove \"\(title)\" from this deck."
+    }
+    public func deleteNonEmptyChapterMessage(title: String, count: Int) -> String {
+        isItalian
+            ? "Scegli se spostare \(cardsCount(count)) di \"\(title)\" in Generale o eliminarle."
+            : "Choose whether to move \(cardsCount(count)) in \"\(title)\" to General or delete them."
+    }
+    public var deleteCardTitle: String { isItalian ? "Elimina scheda" : "Delete Card" }
+    public var deleteCardMessage: String {
+        isItalian
+            ? "Elimina la scheda e la sua cronologia di ripasso. L’azione non può essere annullata."
+            : "This removes the card and its review history. This action cannot be undone."
+    }
+    public var deleteSelectedCardsTitle: String { isItalian ? "Elimina schede selezionate" : "Delete Selected Cards" }
+    public func deleteCardsButton(_ count: Int) -> String {
+        isItalian ? "Elimina \(cardsCount(count))" : "Delete \(cardsCount(count))"
+    }
+    public var deleteSelectedCardsMessage: String {
+        isItalian
+            ? "Elimina le schede selezionate e la loro cronologia di ripasso."
+            : "This removes the selected cards and their review history."
+    }
+    public func deleteNamedDeckButton(_ title: String) -> String {
+        isItalian ? "Elimina \"\(title)\"" : "Delete \"\(title)\""
+    }
+    public func deleteDeckMessage(_ title: String) -> String {
+        isItalian ? "Elimina \"\(title)\" e tutte le sue schede." : "This removes \"\(title)\" and all of its cards."
+    }
+    public func mergeChapterNotice(_ title: String) -> String {
+        isItalian
+            ? "Le schede verranno unite nel capitolo esistente \"\(title)\"."
+            : "Cards will be merged into existing chapter \"\(title)\"."
+    }
+
+    // MARK: - Transfer Cards Sheet
+    public func moveCardsTitle(_ count: Int) -> String {
+        isItalian
+            ? (count == 1 ? "Sposta scheda" : "Sposta \(count) schede")
+            : (count == 1 ? "Move Card" : "Move \(count) Cards")
+    }
+    public var destinationHeading: String { isItalian ? "Destinazione" : "Destination" }
+    public func currentDeckSuffix(_ title: String) -> String {
+        isItalian ? "\(title) (Attuale)" : "\(title) (Current)"
+    }
+    public var movingAction: String { isItalian ? "Spostamento…" : "Moving" }
+
+    // MARK: - Card Stats Inspector
+    public var noCardSelectedTitle: String { isItalian ? "Nessuna scheda selezionata" : "No Card Selected" }
+    public var noCardSelectedDescription: String {
+        isItalian
+            ? "Seleziona una scheda per vedere programmazione e cronologia."
+            : "Select a card to inspect scheduling state and review history."
+    }
+    public var schedulingHeading: String { isItalian ? "Programmazione" : "Scheduling" }
+    public var statStage: String { isItalian ? "Fase" : "Stage" }
+    public var statInterval: String { isItalian ? "Intervallo" : "Interval" }
+    public var statRepetitions: String { isItalian ? "Ripetizioni" : "Repetitions" }
+    public var statEaseFactor: String { isItalian ? "Fattore facilità" : "Ease Factor" }
+    public var statTotalReviews: String { isItalian ? "Ripassi totali" : "Total Reviews" }
+    public var statAccuracy: String { isItalian ? "Precisione" : "Accuracy" }
+    public var nextReviewLabel: String { isItalian ? "Prossimo ripasso" : "Next review" }
+    public var dueNowLabel: String { isItalian ? "Da ripassare ora" : "Due now" }
+    public var lastReviewedLabel: String { isItalian ? "Ultimo ripasso" : "Last reviewed" }
+    public var neverLabel: String { isItalian ? "Mai" : "Never" }
+    public var correctMissedLabel: String { isItalian ? "Corrette / Sbagliate" : "Correct / Missed" }
+    public var reviewHistoryHeading: String { isItalian ? "Cronologia ripassi" : "Review History" }
+    public var noReviewsRecorded: String { isItalian ? "Nessun ripasso registrato." : "No reviews recorded yet." }
+
+    // MARK: - Analytics
+    public var dailyActivityTitle: String { isItalian ? "Attività giornaliera" : "Daily Activity" }
+    public func dailyActivitySubtitle(_ days: Int) -> String {
+        isItalian
+            ? "Ripassi completati negli ultimi \(days) giorni"
+            : "Reviews completed over the last \(days) days"
+    }
+    public var noReviewsInWindowTitle: String { isItalian ? "Nessun ripasso nel periodo" : "No Reviews in Window" }
+    public var noReviewsInWindowDescription: String {
+        isItalian
+            ? "Completa una sessione di studio per vedere l’andamento giornaliero."
+            : "Complete study sessions to see your daily review cadence."
+    }
+    public var chartDateAxis: String { isItalian ? "Data" : "Date" }
+    public var chartReviewsAxis: String { isItalian ? "Ripassi" : "Reviews" }
+    public var deckMasteryTitle: String { isItalian ? "Padronanza mazzi" : "Deck Mastery" }
+    public var noDecksAvailable: String { isItalian ? "Nessun mazzo disponibile." : "No decks available." }
+    public func deckMasteryRowDetail(mastered: Int, total: Int, due: Int) -> String {
+        isItalian
+            ? "\(mastered) / \(total) padroneggiate · \(dueCount(due))"
+            : "\(mastered) / \(total) mastered · \(dueCount(due))"
+    }
+    public func easeSummary(_ value: Double) -> String {
+        isItalian
+            ? "Facilità \(String(format: "%.2f", value))"
+            : "Ease \(String(format: "%.2f", value))"
+    }
+    public var filterAll: String { isItalian ? "Tutte" : "All" }
+    public var filterDue: String { isItalian ? "In scadenza" : "Due" }
+    public var filterLowEase: String { isItalian ? "Bassa facilità" : "Low Ease" }
+    public var filterCardsAccessibility: String { isItalian ? "Filtra schede" : "Filter cards" }
+    public var noMatchingCardsTitle: String { isItalian ? "Nessuna scheda trovata" : "No Matching Cards" }
+
+    // MARK: - Import / Export
+    public var formatField: String { isItalian ? "Formato" : "Format" }
+    public var noDecksToExportTitle: String { isItalian ? "Nessun mazzo disponibile" : "No Decks Available" }
+    public var noDecksToExportDescription: String {
+        isItalian ? "Crea o importa un mazzo prima di esportare." : "Create or import a deck before exporting."
+    }
+    public var preparingExport: String { isItalian ? "Preparazione esportazione" : "Preparing export" }
+    public var previewUnavailableTitle: String { isItalian ? "Anteprima non disponibile" : "Preview Unavailable" }
+    public var previewUnavailableDescription: String {
+        isItalian
+            ? "Seleziona un mazzo per visualizzare l’anteprima."
+            : "Select a deck to preview exported content."
+    }
+    public var subjectPrompt: String { isItalian ? "es. diritto, matematica..." : "law, math..." }
+    public var targetChapterField: String { isItalian ? "Capitolo di destinazione" : "Target Chapter" }
+    public var contentHeading: String { isItalian ? "Contenuto" : "Content" }
+    public var chooseFileAction: String { isItalian ? "Scegli file" : "Choose File" }
+    public var chooseApkgFileAction: String { isItalian ? "Scegli file .apkg" : "Choose .apkg File" }
+    public var ankiPackageHeading: String { isItalian ? "Pacchetto Anki" : "Anki package" }
+    public var noApkgSelected: String { isItalian ? "Nessun file .apkg selezionato" : "No .apkg file selected" }
+    public var skipDuplicateCards: String { isItalian ? "Salta schede duplicate" : "Skip duplicate cards" }
+    public func importedCardsSummary(count: Int, deckTitle: String) -> String {
+        isItalian
+            ? "Importate \(cardsCount(count)) in \(deckTitle)"
+            : "Imported \(cardsCount(count)) into \(deckTitle)"
+    }
+
+    // MARK: - Core Startup
+    public var coreUnavailableTitle: String {
+        isItalian ? "Motore Lunar non disponibile" : "Lunar Core Unavailable"
+    }
+
+    // MARK: - 2D Grapher & CAS
+    public var equationsHeading: String { isItalian ? "Equazioni" : "Equations" }
+    public var parametersHeading: String { isItalian ? "Parametri" : "Parameters" }
+    public var consoleHeading: String { isItalian ? "Console" : "Console" }
+    public var collapseConsoleHelp: String { isItalian ? "Comprimi console" : "Collapse console" }
+    public var casInputAccessibility: String { isItalian ? "Input CAS" : "CAS input" }
+    public func historyCount(_ count: Int) -> String {
+        isItalian ? "Cronologia (\(count))" : "History (\(count))"
+    }
+    public var runAction: String { isItalian ? "Esegui" : "Run" }
+    public var plotAction: String { isItalian ? "Disegna" : "Plot" }
+    public var zoomInHelp: String { isItalian ? "Ingrandisci" : "Zoom in" }
+    public var zoomOutHelp: String { isItalian ? "Riduci" : "Zoom out" }
+    public var cancelSelectionHelp: String {
+        isItalian ? "Annulla selezione area (Esc)" : "Cancel region selection (Esc)"
+    }
+    public var selectRegionHelp: String {
+        isItalian ? "Trascina sul grafico per selezionare un’area" : "Drag on canvas to select an export region"
+    }
+    public var copyRegionHelp: String {
+        isItalian ? "Copia area selezionata come PNG" : "Copy selected region as PNG"
+    }
+    public var copyGraphHelp: String {
+        isItalian ? "Copia grafico visibile come PNG" : "Copy visible graph as PNG"
+    }
+    public var saveAsPNG: String { isItalian ? "Salva come PNG…" : "Save as PNG…" }
+    public var saveAsJPEG: String { isItalian ? "Salva come JPEG…" : "Save as JPEG…" }
+    public var exportRegionHelp: String {
+        isItalian ? "Salva area selezionata come PNG o JPEG" : "Save selected region as PNG or JPEG"
+    }
+    public var exportGraphHelp: String {
+        isItalian ? "Salva grafico come PNG o JPEG" : "Save graph as PNG or JPEG"
+    }
+    public var insertFunctionsHelp: String {
+        isItalian ? "Inserisci costanti, funzioni e disequazioni" : "Insert constants, functions & inequalities"
+    }
+    public var regionSelectedHint: String {
+        isItalian
+            ? "Area selezionata — Copia o Esporta (Esc per deselezionare)"
+            : "Region selected — Copy or Export (Esc to deselect)"
+    }
+    public var dragToSelectHint: String {
+        isItalian
+            ? "Trascina per selezionare l’area · Esc per annullare"
+            : "Drag to select region · Esc to cancel"
+    }
+    public var deselectRegionHelp: String { isItalian ? "Deseleziona area (Esc)" : "Deselect region (Esc)" }
+    public var paramPresetNatural: String { isItalian ? "Naturali (0, 1, 2…)" : "Natural (0, 1, 2…)" }
+    public var paramPresetIntegers: String { isItalian ? "Interi (…, -1, 0, 1, …)" : "Integers (…, -1, 0, 1, …)" }
+    public var paramPresetStep2: String { isItalian ? "Passo 2 (0, 2, 4…)" : "Step 2 (0, 2, 4…)" }
+    public var paramStepLabel: String { isItalian ? "Passo" : "Step" }
+    public var paramRangeLabel: String { isItalian ? "Intervallo" : "Range" }
+    public var editRangeAndStep: String { isItalian ? "Modifica intervallo e passo…" : "Edit range & step…" }
+    public var hideCurveHelp: String { isItalian ? "Nascondi curva" : "Hide curve" }
+    public var showCurveHelp: String { isItalian ? "Mostra curva" : "Show curve" }
+    public var equationPlaceholder: String { isItalian ? "es. y <= x + 2" : "e.g. y <= x + 2" }
+    public var paletteConstants: String { isItalian ? "Costanti" : "Constants" }
+    public var paletteInequalities: String { isItalian ? "Disequazioni e dominio" : "Inequalities & Domain" }
+    public var palettePowersRoots: String { isItalian ? "Potenze e radici" : "Powers & Roots" }
+    public var paletteLogExp: String { isItalian ? "Logaritmi ed esponenziali" : "Logarithms & Exp" }
+    public var paletteTrig: String { isItalian ? "Trigonometria e iperboliche" : "Trig & Hyperbolic" }
+    public var paletteBoundsRounding: String { isItalian ? "Limiti e arrotondamento" : "Bounds & Rounding" }
+    public var xInterceptLabel: String { isItalian ? "Intercetta x" : "x-intercept" }
+    public var yInterceptLabel: String { isItalian ? "Intercetta y" : "y-intercept" }
+    public var intersectionLabel: String { isItalian ? "Intersezione" : "Intersection" }
 }

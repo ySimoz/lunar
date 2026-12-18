@@ -350,6 +350,22 @@ public extension SearchFieldPlacement {
     }
 }
 
+private struct HorizontalFillCapsule: Shape {
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let clamped = min(max(progress, 0), 1)
+        let width = max(0, rect.width * clamped)
+        guard width > 0 else { return Path() }
+        return Capsule(style: .continuous).path(in: CGRect(x: 0, y: 0, width: width, height: rect.height))
+    }
+}
+
 /// Precision 2pt mastery hairline matching Figma (`DeckCard` track).
 public struct MasteryBar: View {
     public let progress: Double
@@ -361,15 +377,11 @@ public struct MasteryBar: View {
 
     public var body: some View {
         let p = LunarPalette(for: colorScheme)
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(p.raised)
-                Capsule(style: .continuous)
-                    .fill(p.accent)
-                    .frame(width: max(0, width * progress))
-            }
+        ZStack(alignment: .leading) {
+            Capsule(style: .continuous)
+                .fill(p.raised)
+            HorizontalFillCapsule(progress: progress)
+                .fill(p.accent)
         }
         .frame(height: 2)
         .accessibilityValue("\(Int((progress * 100).rounded())) percent")
@@ -454,7 +466,7 @@ public struct LunarMenuPicker<SelectionValue: Hashable>: View {
     }
 }
 
-/// Borderless sliding segmented control (`matchedGeometryEffect`).
+/// Borderless sliding segmented control.
 public struct LunarSegmentedControl<OptionValue: Hashable>: View {
     public struct Segment: Identifiable {
         public let id: Int
@@ -471,7 +483,6 @@ public struct LunarSegmentedControl<OptionValue: Hashable>: View {
     @Binding var selection: OptionValue
     public let segments: [Segment]
     public var fullWidth: Bool
-    @Namespace private var dropNamespace
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
 
@@ -495,7 +506,7 @@ public struct LunarSegmentedControl<OptionValue: Hashable>: View {
                 let isActive = segment.value == selection
 
                 Button {
-                    withAnimation(LunarTokens.unfoldAnimation) {
+                    withAnimation(LunarTokens.hoverAnimation) {
                         selection = segment.value
                     }
                 } label: {
@@ -507,12 +518,13 @@ public struct LunarSegmentedControl<OptionValue: Hashable>: View {
                         .frame(maxWidth: fullWidth ? .infinity : nil)
                         .contentShape(Rectangle())
                         .background {
-                            if isActive {
-                                pillShape
-                                    .fill(p.surface)
-                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.08), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "lunar-seg-pill", in: dropNamespace)
-                            }
+                            pillShape
+                                .fill(isActive ? p.surface : Color.clear)
+                                .shadow(
+                                    color: isActive ? .black.opacity(colorScheme == .dark ? 0.25 : 0.08) : .clear,
+                                    radius: 3,
+                                    y: 1
+                                )
                         }
                 }
                 .buttonStyle(.plain)

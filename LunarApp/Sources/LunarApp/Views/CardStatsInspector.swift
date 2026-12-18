@@ -7,6 +7,7 @@ public struct CardStatsInspector: View {
     public var fontFamily: String
     public var fontSize: String
     public var isEditDisabled: Bool = false
+    public let l10n: L10n
     public let onEdit: (Flashcard) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -15,12 +16,14 @@ public struct CardStatsInspector: View {
         fontFamily: String = "new-york",
         fontSize: String = "base",
         isEditDisabled: Bool = false,
+        l10n: L10n = L10n(.en),
         onEdit: @escaping (Flashcard) -> Void
     ) {
         self.card = card
         self.fontFamily = fontFamily
         self.fontSize = fontSize
         self.isEditDisabled = isEditDisabled
+        self.l10n = l10n
         self.onEdit = onEdit
     }
 
@@ -39,9 +42,9 @@ public struct CardStatsInspector: View {
                 }
             } else {
                 ContentUnavailableView(
-                    "No Card Selected",
+                    l10n.noCardSelectedTitle,
                     systemImage: "sidebar.right",
-                    description: Text("Select a card to inspect scheduling state and review history.")
+                    description: Text(l10n.noCardSelectedDescription)
                 )
             }
         }
@@ -57,11 +60,11 @@ public struct CardStatsInspector: View {
     private func header(for card: Flashcard) -> some View {
         VStack(alignment: .leading, spacing: LunarTokens.space2) {
             HStack(spacing: LunarTokens.space2) {
-                Text(card.cardType.isEmpty ? "Card" : card.cardType)
+                Text(card.cardType.isEmpty ? l10n.cardFallbackTitle : card.cardType)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Edit") {
+                Button(l10n.edit) {
                     onEdit(card)
                 }
                 .buttonStyle(.borderless)
@@ -89,7 +92,7 @@ public struct CardStatsInspector: View {
 
     private func schedulingSection(for card: Flashcard) -> some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
-            Text("Scheduling")
+            Text(l10n.schedulingHeading)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.primary)
 
@@ -101,36 +104,36 @@ public struct CardStatsInspector: View {
                 spacing: LunarTokens.space3
             ) {
                 InspectorStatTile(
-                    label: "Stage",
-                    value: card.masteryStage.label(in: L10n(.system))
+                    label: l10n.statStage,
+                    value: card.masteryStage.label(in: l10n)
                 )
-                InspectorStatTile(label: "Interval", value: card.formattedInterval)
-                InspectorStatTile(label: "Repetitions", value: "\(card.repetition)")
-                InspectorStatTile(label: "Ease Factor", value: String(format: "%.2f", card.easeFactor))
-                InspectorStatTile(label: "Total Reviews", value: "\(card.totalReviews)")
+                InspectorStatTile(label: l10n.statInterval, value: l10n.formatIntervalDays(card.intervalDays))
+                InspectorStatTile(label: l10n.statRepetitions, value: "\(card.repetition)")
+                InspectorStatTile(label: l10n.statEaseFactor, value: String(format: "%.2f", card.easeFactor))
+                InspectorStatTile(label: l10n.statTotalReviews, value: "\(card.totalReviews)")
                 InspectorStatTile(
-                    label: "Accuracy",
+                    label: l10n.statAccuracy,
                     value: card.accuracyPercent.map { "\($0)%" } ?? "—"
                 )
             }
 
             VStack(alignment: .leading, spacing: LunarTokens.space2) {
                 InspectorKeyValueRow(
-                    key: "Next review",
+                    key: l10n.nextReviewLabel,
                     value: card.isDue()
-                        ? "Due now"
-                        : ISO8601DateFormatter.lunarShortDate(card.nextReviewDate),
+                        ? l10n.dueNowLabel
+                        : l10n.shortDate(card.nextReviewDate),
                     accentValue: card.isDue()
                 )
                 InspectorKeyValueRow(
-                    key: "Last reviewed",
+                    key: l10n.lastReviewedLabel,
                     value: card.lastReviewed.isEmpty
-                        ? "Never"
-                        : ISO8601DateFormatter.lunarShortDate(card.lastReviewed),
+                        ? l10n.neverLabel
+                        : l10n.shortDate(card.lastReviewed),
                     accentValue: false
                 )
                 InspectorKeyValueRow(
-                    key: "Correct / Missed",
+                    key: l10n.correctMissedLabel,
                     value: "\(card.correctCount) / \(card.incorrectCount)",
                     accentValue: false
                 )
@@ -142,7 +145,7 @@ public struct CardStatsInspector: View {
     private func historySection(for card: Flashcard) -> some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack {
-                Text("Review History")
+                Text(l10n.reviewHistoryHeading)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
                 Spacer()
@@ -153,26 +156,26 @@ public struct CardStatsInspector: View {
             }
 
             if card.history.isEmpty {
-                Text("No reviews recorded yet.")
+                Text(l10n.noReviewsRecorded)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             } else {
                 VStack(spacing: LunarTokens.space2) {
                     ForEach(Array(card.history.reversed().prefix(12))) { log in
                         HStack(spacing: LunarTokens.space2) {
-                            Text(ratingLabel(log.rating))
+                            Text(l10n.ratingLabel(log.rating))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(log.rating == 1 ? .secondary : .primary)
-                                .frame(width: 44, alignment: .leading)
+                                .frame(width: 60, alignment: .leading)
 
-                            Text(Flashcard.formatIntervalDays(log.intervalDays))
+                            Text(l10n.formatIntervalDays(log.intervalDays))
                                 .font(.system(size: 12))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
 
                             Spacer()
 
-                            Text(ISO8601DateFormatter.lunarShortDate(log.timestamp))
+                            Text(l10n.shortDate(log.timestamp))
                                 .font(.system(size: 11))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
@@ -182,16 +185,6 @@ public struct CardStatsInspector: View {
                     }
                 }
             }
-        }
-    }
-
-    private func ratingLabel(_ rating: Int) -> String {
-        switch rating {
-        case 1: "Again"
-        case 2: "Hard"
-        case 3: "Good"
-        case 4: "Easy"
-        default: "Rate \(rating)"
         }
     }
 }

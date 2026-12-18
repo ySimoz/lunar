@@ -44,6 +44,7 @@ public struct ImportExportSheet: View {
     public init(
         decks: [Deck],
         initialDeckId: String? = nil,
+        lockedDeckId: String? = nil,
         initialTab: ImportExportTab = .export,
         client: (any CoreClientProtocol)?,
         l10n: L10n = L10n(.en),
@@ -52,6 +53,7 @@ public struct ImportExportSheet: View {
         _vm = State(initialValue: ImportExportViewModel(
             decks: decks,
             initialDeckId: initialDeckId,
+            lockedDeckId: lockedDeckId,
             initialTab: initialTab,
             client: client
         ))
@@ -75,7 +77,7 @@ public struct ImportExportSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 640, height: 560)
-        .task(id: "\(vm.exportDeckId)-\(vm.exportFormat.rawValue)") {
+        .task(id: "\(vm.lockedDeckId ?? vm.exportDeckId)-\(vm.exportFormat.rawValue)") {
             guard vm.activeTab == .export else { return }
             await vm.loadExportPreview()
         }
@@ -119,8 +121,20 @@ public struct ImportExportSheet: View {
 
     private var headerBar: some View {
         HStack {
-            Text(vm.activeTab == .export ? l10n.exportAction : l10n.importAction)
-                .font(.system(size: 16, weight: .semibold))
+            HStack(spacing: LunarTokens.space2) {
+                Text(vm.activeTab == .export ? l10n.exportAction : l10n.importAction)
+                    .font(.system(size: 16, weight: .semibold))
+
+                if let lockedDeck = vm.lockedDeck {
+                    Text("·")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(lockedDeck.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
 
             Spacer()
 
@@ -137,26 +151,32 @@ public struct ImportExportSheet: View {
     private var exportTab: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space4) {
             HStack(spacing: LunarTokens.space4) {
-                HStack(spacing: LunarTokens.space2) {
-                    Text("Deck")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    LunarMenuPicker(
-                        selection: $vm.exportDeckId,
-                        options: vm.decks.map { ($0.id, $0.title) }
-                    )
+                if !vm.isDeckLocked {
+                    HStack(spacing: LunarTokens.space2) {
+                        Text(l10n.deckField)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        LunarMenuPicker(
+                            selection: $vm.exportDeckId,
+                            options: vm.decks.map { ($0.id, $0.title) }
+                        )
+                    }
+
+                    Spacer()
                 }
 
-                Spacer()
-
                 HStack(spacing: LunarTokens.space2) {
-                    Text("Format")
+                    Text(l10n.formatField)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     LunarMenuPicker(
                         selection: $vm.exportFormat,
                         options: IOFormat.exportCases.map { ($0, $0.displayName) }
                     )
+                }
+
+                if vm.isDeckLocked {
+                    Spacer()
                 }
             }
 
@@ -169,12 +189,12 @@ public struct ImportExportSheet: View {
             Group {
                 if vm.decks.isEmpty {
                     ContentUnavailableView(
-                        "No Decks Available",
+                        l10n.noDecksToExportTitle,
                         systemImage: "square.stack.3d.up",
-                        description: Text("Create or import a deck before exporting.")
+                        description: Text(l10n.noDecksToExportDescription)
                     )
                 } else if vm.isExporting {
-                    ProgressView("Preparing export")
+                    ProgressView(l10n.preparingExport)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let result = vm.exportResult {
                     ScrollView {
@@ -188,9 +208,9 @@ public struct ImportExportSheet: View {
                     .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
                 } else {
                     ContentUnavailableView(
-                        "Preview Unavailable",
+                        l10n.previewUnavailableTitle,
                         systemImage: "doc.text",
-                        description: Text("Select a deck to preview exported content.")
+                        description: Text(l10n.previewUnavailableDescription)
                     )
                 }
             }
@@ -210,7 +230,7 @@ public struct ImportExportSheet: View {
                     copyExportToPasteboard()
                 } label: {
                     Label(
-                        vm.didCopyExport ? (l10n.isItalian ? "Copiato" : "Copied") : (l10n.isItalian ? "Copia" : "Copy"),
+                        vm.didCopyExport ? l10n.copiedAction : l10n.copyAction,
                         systemImage: vm.didCopyExport ? "checkmark" : "doc.on.doc"
                     )
                 }
@@ -248,21 +268,23 @@ public struct ImportExportSheet: View {
     private var importHeaderControls: some View {
         VStack(spacing: LunarTokens.space3) {
             HStack(spacing: LunarTokens.space4) {
-                HStack(spacing: LunarTokens.space2) {
-                    Text("Deck")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    LunarMenuPicker(
-                        selection: $vm.importTarget,
-                        options: [(ImportTargetSelection.newDeck, l10n.newDeck)]
-                            + vm.decks.map { (ImportTargetSelection.existing($0.id), $0.title) }
-                    )
+                if !vm.isDeckLocked {
+                    HStack(spacing: LunarTokens.space2) {
+                        Text(l10n.deckField)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        LunarMenuPicker(
+                            selection: $vm.importTarget,
+                            options: [(ImportTargetSelection.newDeck, l10n.newDeck)]
+                                + vm.decks.map { (ImportTargetSelection.existing($0.id), $0.title) }
+                        )
+                    }
+
+                    Spacer()
                 }
 
-                Spacer()
-
                 HStack(spacing: LunarTokens.space2) {
-                    Text("Format")
+                    Text(l10n.formatField)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     LunarMenuPicker(
@@ -270,21 +292,25 @@ public struct ImportExportSheet: View {
                         options: IOFormat.importCases.map { ($0, $0.displayName) }
                     )
                 }
+
+                if vm.isDeckLocked {
+                    Spacer()
+                }
             }
 
-            if case .newDeck = vm.importTarget {
+            if !vm.isDeckLocked, case .newDeck = vm.importTarget {
                 HStack(spacing: LunarTokens.space4) {
                     TextField(
                         "",
                         text: $vm.newDeckTitle,
                         prompt: Text(l10n.deckTitleField)
                     )
-                    .accessibilityLabel("Deck Title")
+                    .accessibilityLabel(l10n.deckTitleField)
                     .textFieldStyle(.roundedBorder)
 
                     if vm.importFormat != .apkg {
                         HStack(spacing: LunarTokens.space2) {
-                            TextField(l10n.subjectField, text: $vm.newDeckCategory, prompt: Text("law, math..."))
+                            TextField(l10n.subjectField, text: $vm.newDeckCategory, prompt: Text(l10n.subjectPrompt))
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 140)
                             Menu {
@@ -305,7 +331,7 @@ public struct ImportExportSheet: View {
 
             if vm.importFormat != .apkg {
                 TextField("", text: $vm.targetTopic, prompt: Text(l10n.chapterField))
-                    .accessibilityLabel("Target Chapter")
+                    .accessibilityLabel(l10n.targetChapterField)
                     .textFieldStyle(.roundedBorder)
             }
         }
@@ -314,11 +340,11 @@ public struct ImportExportSheet: View {
     private var importTextEditorBody: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack {
-                Text("Content")
+                Text(l10n.contentHeading)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(l10n.isItalian ? "Scegli file" : "Choose File") {
+                Button(l10n.chooseFileAction) {
                     isShowingFileImporter = true
                 }
                 .buttonStyle(LunarGlassButtonStyle(compact: true))
@@ -339,7 +365,7 @@ public struct ImportExportSheet: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.red)
         } else if let result = vm.lastImportResult {
-            Text("Imported \(result.importedCount) cards into \(result.deck.title)")
+            Text(l10n.importedCardsSummary(count: result.importedCount, deckTitle: result.deck.title))
                 .font(.system(size: 12, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(LunarTokens.accent(colorScheme))
@@ -371,11 +397,11 @@ public struct ImportExportSheet: View {
     private var apkgImportBody: some View {
         VStack(alignment: .leading, spacing: LunarTokens.space3) {
             HStack {
-                Text("Anki package")
+                Text(l10n.ankiPackageHeading)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(l10n.isItalian ? "Scegli file .apkg" : "Choose .apkg File") {
+                Button(l10n.chooseApkgFileAction) {
                     isShowingFileImporter = true
                 }
                 .buttonStyle(LunarGlassButtonStyle(compact: true))
@@ -397,7 +423,7 @@ public struct ImportExportSheet: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(l10n.isItalian ? "Nessun file .apkg selezionato" : "No .apkg file selected")
+                    Text(l10n.noApkgSelected)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
@@ -406,7 +432,7 @@ public struct ImportExportSheet: View {
             .padding(LunarTokens.space5)
             .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius)
 
-            Toggle("Skip duplicate cards", isOn: $vm.skipDuplicates)
+            Toggle(l10n.skipDuplicateCards, isOn: $vm.skipDuplicates)
                 .toggleStyle(MonochromeGlassToggleStyle())
         }
     }

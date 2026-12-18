@@ -25,6 +25,7 @@ public struct SidebarView: View {
                 Text("Lunar")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(p.textPrimary)
+                    .lineLimit(1)
                 Spacer()
             }
             .padding(.horizontal, LunarTokens.space4)
@@ -124,7 +125,8 @@ public struct SidebarView: View {
             .clipped()
             .lunarSuppressTopScrollEdge()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 224, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
         .background {
             ZStack {
                 Rectangle().fill(.regularMaterial)
@@ -143,6 +145,7 @@ public struct SidebarView: View {
         Text(title)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(p.textMuted)
+            .lineLimit(1)
             .padding(.horizontal, LunarTokens.space3)
             .padding(.top, topPadding)
             .padding(.bottom, LunarTokens.space1)
@@ -158,6 +161,7 @@ public struct SidebarView: View {
                 Text(l10n.sectionLibrary)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(p.textMuted)
+                    .lineLimit(1)
                 Image(systemName: isDecksExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(p.textMuted)
@@ -246,21 +250,26 @@ private struct SidebarNavRow: View {
                         .font(.system(size: 12, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(isSelected ? p.textPrimary : p.textMuted)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.horizontal, LunarTokens.space3)
             .frame(height: 32)
             .background {
-                if isSelected {
-                    shape.fill(p.raised)
-                } else if isHovered {
-                    shape.fill(p.raised.opacity(0.50))
+                Group {
+                    if isSelected {
+                        shape.fill(p.raised)
+                    } else if isHovered {
+                        shape.fill(p.raised.opacity(0.50))
+                    } else {
+                        Color.clear
+                    }
                 }
+                .animation(LunarTokens.hoverAnimation, value: isHovered)
             }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .animation(LunarTokens.hoverAnimation, value: isHovered)
     }
 }

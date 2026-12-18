@@ -35,12 +35,12 @@ public struct LibraryView: View {
     @State private var targetedDeckId: String?
     @State private var deckPendingRename: Deck?
     @State private var deckPendingDelete: Deck?
-    @State private var isSearchPresented = false
+    @FocusState private var isSearchFocused: Bool
 
     @Environment(\.colorScheme) private var colorScheme
 
     private let columns = [
-        GridItem(.adaptive(minimum: 280, maximum: 400), spacing: LunarTokens.space4)
+        GridItem(.adaptive(minimum: 300), spacing: LunarTokens.space4)
     ]
 
     public init(
@@ -108,9 +108,13 @@ public struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LunarTokens.space5) {
                 headerStrip(l10n: l10n, palette: p)
+                    .geometryGroup()
+                    .transaction { $0.animation = nil }
 
                 if !libraryVM.decks.isEmpty {
                     filterBar(l10n: l10n)
+                        .geometryGroup()
+                        .transaction { $0.animation = nil }
                 }
 
                 if libraryVM.isLoading && libraryVM.decks.isEmpty {
@@ -125,6 +129,7 @@ public struct LibraryView: View {
                         }
                     }
                     .animation(.easeOut(duration: 0.2), value: decks.map(\.id))
+                    .transaction { $0.animation = nil }
                 }
             }
             .padding(LunarTokens.space8)
@@ -140,17 +145,11 @@ public struct LibraryView: View {
             targetedDeckId = nil
         }
         .navigationTitle("")
-        .searchable(
+        .lunarToolbarSearchable(
             text: $libraryVM.searchQuery,
-            isPresented: $isSearchPresented,
-            placement: .lunarToolbar,
+            isFocused: $isSearchFocused,
             prompt: l10n.searchPlaceholder
         )
-        .background {
-            Button("") { isSearchPresented = true }
-                .keyboardShortcut("f", modifiers: .command)
-                .hidden()
-        }
         .sheet(item: $deckPendingRename) { deck in
             RenameDeckSheet(currentTitle: deck.title, l10n: l10n) { updatedTitle in
                 Task { await libraryVM.renameDeck(id: deck.id, title: updatedTitle) }
@@ -179,11 +178,13 @@ public struct LibraryView: View {
                 Text(l10n.navAllDecks)
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(p.textPrimary)
+                    .lineLimit(1)
 
                 Text("\(libraryVM.decks.count) · \(l10n.chaptersCount(totalChaptersCount)) · \(l10n.cardsCount(libraryVM.totalCards))")
                     .font(.system(size: 13))
                     .monospacedDigit()
                     .foregroundStyle(p.textSecondary)
+                    .lineLimit(1)
             }
 
             Spacer()
@@ -403,16 +404,21 @@ private struct LibraryManagementDeckTile: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(p.textPrimary)
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Spacer()
                     if deck.dueCount > 0 {
                         Text(l10n.dueCount(deck.dueCount))
                             .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(p.accent)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     } else {
                         Text(l10n.caughtUp)
                             .font(.system(size: 12))
                             .foregroundStyle(p.textMuted)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
 
@@ -420,7 +426,8 @@ private struct LibraryManagementDeckTile: View {
                     Text(deck.description)
                         .font(.system(size: 13))
                         .foregroundStyle(p.textSecondary)
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
 
                 HStack(spacing: LunarTokens.space2) {
@@ -428,11 +435,14 @@ private struct LibraryManagementDeckTile: View {
                         .font(.system(size: 12))
                         .foregroundStyle(p.textMuted)
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Spacer()
                     Text("\(masteryPercent)%")
                         .font(.system(size: 12, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(p.textMuted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 MasteryBar(progress: masteryRatio)
@@ -476,6 +486,7 @@ private struct LibraryManagementDeckTile: View {
         .lunarSurfaceCard(cornerRadius: LunarTokens.cardRadius, isSelected: isDropTarget, isHovered: activeHover)
         .clipShape(shape)
         .opacity(isDragging ? 0.38 : 1.0)
+        .geometryGroup()
         .onHover { hovering in
             guard !isAnyDeckDragging else { return }
             isHovered = hovering

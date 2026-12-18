@@ -44,11 +44,22 @@ public final class ImportExportViewModel {
     public private(set) var lastImportResult: ImportResult?
     public var importError: String?
 
+    public let lockedDeckId: String?
+
+    public var lockedDeck: Deck? {
+        lockedDeckId.flatMap { id in decks.first(where: { $0.id == id }) }
+    }
+
+    public var isDeckLocked: Bool {
+        lockedDeck != nil
+    }
+
     private let client: (any CoreClientProtocol)?
 
     public init(
         decks: [Deck],
         initialDeckId: String? = nil,
+        lockedDeckId: String? = nil,
         initialTab: ImportExportTab = .export,
         client: (any CoreClientProtocol)? = nil
     ) {
@@ -56,8 +67,12 @@ public final class ImportExportViewModel {
         self.activeTab = initialTab
         self.client = client
 
-        let resolvedDeckId = initialDeckId
+        let resolvedLockedId = lockedDeckId
             .flatMap { id in decks.contains(where: { $0.id == id }) ? id : nil }
+        self.lockedDeckId = resolvedLockedId
+
+        let resolvedDeckId = resolvedLockedId
+            ?? initialDeckId.flatMap { id in decks.contains(where: { $0.id == id }) ? id : nil }
             ?? decks.first?.id
             ?? ""
         self.exportDeckId = resolvedDeckId
@@ -71,14 +86,15 @@ public final class ImportExportViewModel {
         guard !importContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
         }
-        if case .newDeck = importTarget {
+        if !isDeckLocked, case .newDeck = importTarget {
             return !newDeckTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return true
     }
 
     public func loadExportPreview() async {
-        guard let client, !exportDeckId.isEmpty, exportFormat.supportsExport else {
+        let deckId = lockedDeckId ?? exportDeckId
+        guard let client, !deckId.isEmpty, exportFormat.supportsExport else {
             exportResult = nil
             return
         }
@@ -87,7 +103,7 @@ public final class ImportExportViewModel {
         defer { isExporting = false }
 
         do {
-            exportResult = try await client.exportDeck(deckId: exportDeckId, format: exportFormat)
+            exportResult = try await client.exportDeck(deckId: deckId, format: exportFormat)
         } catch {
             exportResult = nil
             exportError = error.localizedDescription
@@ -133,16 +149,22 @@ public final class ImportExportViewModel {
         let title: String?
         let category: String?
 
-        switch importTarget {
-        case .existing(let id):
-            targetDeckId = id
+        if let lockedDeckId {
+            targetDeckId = lockedDeckId
             title = nil
             category = nil
-        case .newDeck:
-            targetDeckId = nil
-            let trimmedTitle = newDeckTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            title = trimmedTitle.isEmpty ? nil : trimmedTitle
-            category = newDeckCategory
+        } else {
+            switch importTarget {
+            case .existing(let id):
+                targetDeckId = id
+                title = nil
+                category = nil
+            case .newDeck:
+                targetDeckId = nil
+                let trimmedTitle = newDeckTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                title = trimmedTitle.isEmpty ? nil : trimmedTitle
+                category = newDeckCategory
+            }
         }
 
         do {

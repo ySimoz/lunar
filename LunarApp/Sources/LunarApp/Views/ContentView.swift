@@ -90,6 +90,7 @@ public struct ContentView: View {
             ImportExportSheet(
                 decks: libraryVM.decks,
                 initialDeckId: libraryVM.requestedImportExportDeckId ?? activeDeckIdForImportExport,
+                lockedDeckId: libraryVM.requestedImportExportDeckId,
                 initialTab: tab,
                 client: coreClient,
                 l10n: libraryVM.l10n
@@ -140,6 +141,9 @@ public struct ContentView: View {
             }
         }
         .tint(p.accent)
+        .onChange(of: libraryVM.selection) { _, _ in
+            SearchFocusController.shared.resignSearchFocus()
+        }
         .background {
             Button("") {
                 if coreClient != nil {
@@ -168,7 +172,7 @@ public struct ContentView: View {
     private var detailContent: some View {
         if let startupError {
             ContentUnavailableView {
-                Label("Lunar Core Unavailable", systemImage: "exclamationmark.triangle")
+                Label(libraryVM.l10n.coreUnavailableTitle, systemImage: "exclamationmark.triangle")
             } description: {
                 Text(startupError)
             } actions: {
@@ -231,7 +235,7 @@ public struct ContentView: View {
 
         case .plugin(let pluginID):
             if pluginID == LunarPluginID.grapher.rawValue {
-                GrapherView(grapherVM: grapherVM)
+                GrapherView(grapherVM: grapherVM, l10n: libraryVM.l10n)
             } else {
                 PluginsWorkspaceView(libraryVM: libraryVM)
             }

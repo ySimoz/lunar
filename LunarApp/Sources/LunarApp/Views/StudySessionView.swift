@@ -92,7 +92,7 @@ public struct StudySessionView: View {
                     .padding(.bottom, LunarTokens.space6)
             } else {
                 ContentUnavailableView(
-                    l10n.noDecksYet,
+                    l10n.noCardsYet,
                     systemImage: "rectangle.stack"
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -354,7 +354,7 @@ public struct StudySessionView: View {
             HStack(spacing: 4) {
                 RecallSegment(
                     title: l10n.rateAgain,
-                    interval: vm.predictions[1]?.label ?? "1d",
+                    interval: l10n.formatIntervalDays(vm.predictions[1]?.days ?? 1),
                     isRecommended: false,
                     isDisabled: vm.isSubmitting
                 ) {
@@ -365,7 +365,7 @@ public struct StudySessionView: View {
 
                 RecallSegment(
                     title: l10n.rateHard,
-                    interval: vm.predictions[2]?.label ?? "2d",
+                    interval: l10n.formatIntervalDays(vm.predictions[2]?.days ?? 2),
                     isRecommended: false,
                     isDisabled: vm.isSubmitting
                 ) {
@@ -376,7 +376,7 @@ public struct StudySessionView: View {
 
                 RecallSegment(
                     title: l10n.rateGood,
-                    interval: vm.predictions[3]?.label ?? "6d",
+                    interval: l10n.formatIntervalDays(vm.predictions[3]?.days ?? 6),
                     isRecommended: true,
                     isDisabled: vm.isSubmitting
                 ) {
@@ -387,7 +387,7 @@ public struct StudySessionView: View {
 
                 RecallSegment(
                     title: l10n.rateEasy,
-                    interval: vm.predictions[4]?.label ?? "14d",
+                    interval: l10n.formatIntervalDays(vm.predictions[4]?.days ?? 14),
                     isRecommended: false,
                     isDisabled: vm.isSubmitting
                 ) {
